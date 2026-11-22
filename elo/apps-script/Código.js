@@ -30,6 +30,10 @@ function doPost(e) {
       return handleSetDirectorFields(data.items || []);
     }
 
+    if (data && data.type === 'addDirectors') {
+      return handleAddDirectors(data.items || []);
+    }
+
     if (data && data.type === 'pullElo') {
       return handlePullElo(data.opIds || []);
     }
@@ -305,6 +309,81 @@ function handleSetDirectorFields(items) {
     });
     SpreadsheetApp.flush();
     return _jsonOut_({ ok: true, results: results });
+  } catch (err) {
+    return _jsonOut_({ ok: false, error: String(err) });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// Agrega directores nuevos al final de DIRECTORS. Cada fila nueva copia (en
+// R1C1, así las referencias quedan relativas a su propia fila) las fórmulas
+// por fila de la última fila con director; las columnas que se calculan con
+// un ARRAYFORMULA en el encabezado no tienen fórmula en el cuerpo y quedan
+// vacías. Después escribe el nombre y los campos curados permitidos.
+// Un nombre que ya existe en DIRECTORS se salta.
+// items: [{ director: 'Ross White', changes: { id: 123, country: 'UK' } }]
+function handleAddDirectors(items) {
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+  } catch (e) {
+    return _jsonOut_({ ok: false, error: 'La Sheet está ocupada, probá de nuevo.' });
+  }
+  try {
+    var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('DIRECTORS');
+    var filter = sheet.getFilter();
+    if (filter) filter.remove();
+    var lastCol = sheet.getLastColumn();
+    var header = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h).trim(); });
+    var colIdx = {};
+    DIRECTOR_FILLABLE_COLS.forEach(function (c) {
+      var i = header.indexOf(c);
+      if (i < 0) throw new Error('DIRECTORS no tiene la columna "' + c + '"');
+      colIdx[c] = i;
+    });
+    var names = sheet.getRange(1, 1, sheet.getMaxRows(), 1).getValues();
+    var lastRow = 1, existing = {};
+    names.forEach(function (r, i) {
+      var n = String(r[0]).trim();
+      if (i > 0 && n) { lastRow = i + 1; existing[n] = true; }
+    });
+    var template = sheet.getRange(lastRow, 1, 1, lastCol).getFormulasR1C1()[0];
+
+    var toAdd = [], results = [];
+    (items || []).forEach(function (it) {
+      var name = String((it && it.director) || '').trim();
+      if (!name) return;
+      if (existing[name]) { results.push({ director: name, ok: false, error: 'ya existe' }); return; }
+      existing[name] = true;
+      toAdd.push(it);
+    });
+    if (toAdd.length) {
+      var start = lastRow + 1;
+      if (sheet.getMaxRows() < start + toAdd.length - 1) {
+        sheet.insertRowsAfter(sheet.getMaxRows(), start + toAdd.length - 1 - sheet.getMaxRows());
+      }
+      var formulas = toAdd.map(function () { return template.slice(); });
+      // Solo las columnas con fórmula en la plantilla; el resto no se toca.
+      template.forEach(function (f, c) {
+        if (!f) return;
+        sheet.getRange(start, c + 1, toAdd.length, 1)
+          .setFormulasR1C1(formulas.map(function (row) { return [row[c]]; }));
+      });
+      sheet.getRange(start, 1, toAdd.length, 1)
+        .setValues(toAdd.map(function (it) { return [String(it.director).trim()]; }));
+      toAdd.forEach(function (it, k) {
+        var written = [];
+        Object.keys(it.changes || {}).forEach(function (c) {
+          if (colIdx[c] === undefined) return;
+          sheet.getRange(start + k, colIdx[c] + 1).setValue(it.changes[c]);
+          written.push(c);
+        });
+        results.push({ director: String(it.director).trim(), ok: true, row: start + k, written: written });
+      });
+    }
+    SpreadsheetApp.flush();
+    return _jsonOut_({ ok: true, templateRow: lastRow, results: results });
   } catch (err) {
     return _jsonOut_({ ok: false, error: String(err) });
   } finally {
