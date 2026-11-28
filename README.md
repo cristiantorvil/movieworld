@@ -43,6 +43,13 @@ Dos formas, ambas pegan directo a la misma Sheet vía el webhook de Apps Script:
 
 Desde `elo/edit.html` (enlazada en la portada) — buscá por título (sin cargar el catálogo completo, usa el action `searchMovies` del backend) y editá rating dorado, poster, director o cualquier otra columna suelta vía `setField`. Si el match de TMDB está mal (título equivocado, poster que no corresponde), poné el ID correcto de TMDB y usá "Resync": trae de nuevo director/género/poster/país/etc. desde ese ID (`fixTmdbMatch`), igual que se usó para corregir varios matches mal hechos durante la auditoría inicial.
 
+## Películas con varios directores
+
+`elo/apps-script/DirectorsTmdb.js` (menú MOVIEWORLD de la hoja), sin borrar nada:
+
+1. **Sacar directores de TMDB** (`extraerDirectoresTmdb`): vuelve a pedir los directores de todas las películas y los anota en el tab `DIRECTORES_TMDB` (una fila por película, con los ids de persona de TMDB y si coincide con `MOVIES.director`). No toca `MOVIES`. Corre por lotes con un trigger; `progresoDirectoresTmdb` dice por dónde va.
+2. **Agregar directores individuales** (`agregarDirectoresIndividuales`): agrega a `DIRECTORS` a cada director de TMDB que no tiene fila propia (las duplas tipo "Joel Coen & Ethan Coen" quedan). Lo agregado y las variantes de nombre que no se agregaron quedan en `DIRECTORES_AGREGADOS`; las duplas a borrar después, en `DUPLAS_DIRECTORS`. Después correr `aplicarMaxRelations`.
+
 ## Cómo actualizar el grafo de directores
 
 Correr `grafo/grafo.ipynb` de punta a punta (lee la hoja "elo" en vivo, recalcula todo, regenera `grafo/index.html`). Es un paso manual — no está automatizado a propósito, ya que también implica bajar posters/retratos nuevos.

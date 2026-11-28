@@ -32,6 +32,10 @@ function optimizarLibro() {
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('MOVIEWORLD')
     .addItem('Sincronizar MOVIE_DIRECTORS', 'sincronizarMovieDirectors')
+    .addSeparator()
+    .addItem('1. Sacar directores de TMDB (todas las pelis)', 'extraerDirectoresTmdb')
+    .addItem('   Progreso de directores TMDB', 'progresoDirectoresTmdb')
+    .addItem('2. Agregar directores individuales a DIRECTORS', 'agregarDirectoresIndividuales')
     .addToUi();
   try {
     sincronizarMovieDirectors();
