@@ -34,6 +34,10 @@ function doPost(e) {
       return handleAddDirectors(data.items || []);
     }
 
+    if (data && data.type === 'deleteDirectors') {
+      return handleDeleteDirectors(data.items || []);
+    }
+
     if (data && data.type === 'pullElo') {
       return handlePullElo(data.opIds || []);
     }
@@ -266,7 +270,40 @@ var ELO_OPS_KEEP = 60;
 // country) para una lista de directores, buscándolos por nombre exacto en la
 // columna A. Solo escribe en celdas vacías: nunca pisa un valor existente.
 // items: [{ director: 'S. S. Rajamouli', changes: { id: 147021, country: 'India' } }]
-var DIRECTOR_FILLABLE_COLS = ['id', 'portrait_path', 'language', 'country'];
+var DIRECTOR_FILLABLE_COLS = ['id', 'portrait_path', 'language', 'country', 'movement'];
+
+// Borra filas de DIRECTORS. Cada item da la fila y el nombre que se espera
+// en la columna A; si no coincide (la hoja cambió), esa fila no se toca.
+// Se borran de abajo hacia arriba para que los números de fila no se corran.
+// items: [{ row: 889, director: 'Roger Donaldson' }]
+function handleDeleteDirectors(items) {
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+  } catch (e) {
+    return _jsonOut_({ ok: false, error: 'La Sheet está ocupada, probá de nuevo.' });
+  }
+  try {
+    var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('DIRECTORS');
+    var filter = sheet.getFilter();
+    if (filter) filter.remove();
+    var sorted = (items || []).slice().sort(function (a, b) { return Number(b.row) - Number(a.row); });
+    var results = sorted.map(function (it) {
+      var row = Number(it.row), name = String(it.director || '').trim();
+      if (!(row >= 2)) return { row: it.row, director: name, ok: false, error: 'fila inválida' };
+      var actual = String(sheet.getRange(row, 1).getValue()).trim();
+      if (actual !== name) return { row: row, director: name, ok: false, error: 'en esa fila está "' + actual + '"' };
+      sheet.deleteRow(row);
+      return { row: row, director: name, ok: true };
+    });
+    SpreadsheetApp.flush();
+    return _jsonOut_({ ok: true, results: results });
+  } catch (err) {
+    return _jsonOut_({ ok: false, error: String(err) });
+  } finally {
+    lock.releaseLock();
+  }
+}
 
 function handleSetDirectorFields(items) {
   var lock = LockService.getScriptLock();
@@ -300,7 +337,8 @@ function handleSetDirectorFields(items) {
       Object.keys((it && it.changes) || {}).forEach(function (c) {
         if (colIdx[c] === undefined) { skipped.push(c + ' (columna no permitida)'); return; }
         var cur = values[r][colIdx[c]];
-        if (cur !== '' && cur !== null) { skipped.push(c + ' (ya tenía valor)'); return; }
+        // overwrite: true corrige un valor existente (ej. un id equivocado).
+        if (cur !== '' && cur !== null && !(it && it.overwrite)) { skipped.push(c + ' (ya tenía valor)'); return; }
         sheet.getRange(r + 1, colIdx[c] + 1).setValue(it.changes[c]);
         values[r][colIdx[c]] = it.changes[c];
         written.push(c);
