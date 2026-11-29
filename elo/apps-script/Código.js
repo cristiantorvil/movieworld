@@ -38,6 +38,14 @@ function doPost(e) {
       return handleDeleteDirectors(data.items || []);
     }
 
+    if (data && data.type === 'replaceMovieDirectors') {
+      return handleReplaceMovieDirectors(data.items || []);
+    }
+
+    if (data && data.type === 'setRelationDirectors') {
+      return handleSetRelationDirectors(data.items || []);
+    }
+
     if (data && data.type === 'pullElo') {
       return handlePullElo(data.opIds || []);
     }
@@ -270,7 +278,98 @@ var ELO_OPS_KEEP = 60;
 // country) para una lista de directores, buscándolos por nombre exacto en la
 // columna A. Solo escribe en celdas vacías: nunca pisa un valor existente.
 // items: [{ director: 'S. S. Rajamouli', changes: { id: 147021, country: 'India' } }]
-var DIRECTOR_FILLABLE_COLS = ['id', 'portrait_path', 'language', 'country', 'movement'];
+var DIRECTOR_FILLABLE_COLS = ['id', 'portrait_path', 'language', 'country', 'movement', 'detail'];
+
+// MOVIE_DIRECTORS A:B (movie_id, director) hasta la última fila con id.
+function _mdReadPairs_() {
+  var md = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('MOVIE_DIRECTORS');
+  var vals = md.getRange(2, 1, Math.max(md.getMaxRows() - 1, 1), 2).getValues();
+  var last = 0;
+  vals.forEach(function (r, i) { if (r[0] !== '' && r[0] !== null) last = i + 1; });
+  return { sheet: md, pairs: vals.slice(0, last) };
+}
+
+function handlePullMovieDirectors() {
+  return _jsonOut_({ ok: true, rows: _mdReadPairs_().pairs });
+}
+
+// Reemplaza las filas de MOVIE_DIRECTORS de cada película indicada por una
+// fila por director, en el orden dado. Solo toca A:B (C en adelante son
+// fórmulas que se recalculan solas). Las demás películas quedan igual.
+// items: [{ movie_id: 10681, directors: ['Andrew Stanton'] }]
+function handleReplaceMovieDirectors(items) {
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+  } catch (e) {
+    return _jsonOut_({ ok: false, error: 'La Sheet está ocupada, probá de nuevo.' });
+  }
+  try {
+    var read = _mdReadPairs_(), md = read.sheet, pairs = read.pairs;
+    var repl = {};
+    (items || []).forEach(function (it) {
+      var dirs = (it.directors || []).map(function (d) { return String(d).trim(); }).filter(String);
+      if (it.movie_id !== '' && it.movie_id !== null && dirs.length) repl[String(it.movie_id)] = { id: it.movie_id, dirs: dirs };
+    });
+    var done = {}, out = [];
+    pairs.forEach(function (r) {
+      var k = String(r[0]);
+      if (!repl[k]) { out.push(r); return; }
+      if (done[k]) return;
+      done[k] = true;
+      repl[k].dirs.forEach(function (d) { out.push([r[0], d]); });
+    });
+    var added = 0;
+    Object.keys(repl).forEach(function (k) {
+      if (done[k]) return;
+      repl[k].dirs.forEach(function (d) { out.push([repl[k].id, d]); });
+      added++;
+    });
+    var need = out.length + 1;
+    if (md.getMaxRows() < need) md.insertRowsAfter(md.getMaxRows(), need - md.getMaxRows());
+    md.getRange(2, 1, Math.max(pairs.length, out.length), 2).clearContent();
+    if (out.length) md.getRange(2, 1, out.length, 2).setValues(out);
+    SpreadsheetApp.flush();
+    return _jsonOut_({ ok: true, before: pairs.length, after: out.length,
+      replaced: Object.keys(done).length, addedMovies: added });
+  } catch (err) {
+    return _jsonOut_({ ok: false, error: String(err) });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// Cambia target_director / source_director en RELATIONS. Cada item da la fila,
+// el lado, el nombre esperado y el nuevo; si la celda ya no tiene el nombre
+// esperado, no se toca.
+// items: [{ row: 12, side: 'target', from: 'Joel Coen & Ethan Coen', to: 'Joel Coen' }]
+function handleSetRelationDirectors(items) {
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+  } catch (e) {
+    return _jsonOut_({ ok: false, error: 'La Sheet está ocupada, probá de nuevo.' });
+  }
+  try {
+    var rel = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('RELATIONS');
+    var header = rel.getRange(1, 1, 1, rel.getLastColumn()).getValues()[0].map(function (h) { return String(h).trim(); });
+    var results = (items || []).map(function (it) {
+      var c = header.indexOf(it.side + '_director');
+      if (c < 0) return { row: it.row, ok: false, error: 'lado inválido' };
+      var cell = rel.getRange(Number(it.row), c + 1);
+      var cur = String(cell.getValue()).trim();
+      if (cur !== String(it.from).trim()) return { row: it.row, ok: false, error: 'tiene "' + cur + '"' };
+      cell.setValue(String(it.to).trim());
+      return { row: it.row, side: it.side, ok: true };
+    });
+    SpreadsheetApp.flush();
+    return _jsonOut_({ ok: true, results: results });
+  } catch (err) {
+    return _jsonOut_({ ok: false, error: String(err) });
+  } finally {
+    lock.releaseLock();
+  }
+}
 
 // Borra filas de DIRECTORS. Cada item da la fila y el nombre que se espera
 // en la columna A; si no coincide (la hoja cambió), esa fila no se toca.
@@ -907,6 +1006,9 @@ function handleSnapshot(data) {
 function doGet(e) {
   if (e && e.parameter && e.parameter.action === 'pull') {
     return handlePull();
+  }
+  if (e && e.parameter && e.parameter.action === 'pullMovieDirectors') {
+    return handlePullMovieDirectors();
   }
   if (e && e.parameter && e.parameter.action === 'pullWatchlist') {
     return handlePullWatchlist();
