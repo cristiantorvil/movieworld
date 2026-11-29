@@ -47,6 +47,15 @@ Desde `elo/edit.html` (enlazada en la portada) — buscá por título (sin carga
 
 Correr `grafo/grafo.ipynb` de punta a punta (lee la hoja "elo" en vivo, recalcula todo, regenera `grafo/index.html`). Es un paso manual — no está automatizado a propósito, ya que también implica bajar posters/retratos nuevos.
 
+## Clave de acceso al webhook
+
+La URL del webhook de Apps Script está en el HTML de las páginas, así que el backend exige una contraseña en cada pedido (`?token=...`) y rechaza todo lo demás con `{ok:false, error:"unauthorized"}`. La contraseña vive en la Script Property `APP_TOKEN` y **nunca** se commitea.
+
+- **Primera vez:** mientras `APP_TOKEN` está vacía, la primera contraseña que se escribe en la app (mínimo 6 caracteres) queda fijada. No hace falta ningún paso en el editor.
+- **En cada navegador:** la app pide la contraseña una sola vez y la guarda (`localStorage`, más Cache Storage para el Service Worker). Si es incorrecta, la vuelve a pedir; los guardados pendientes quedan en la cola y salen solos después.
+- **Cambiarla u olvidada:** en Apps Script, Configuración del proyecto → Propiedades del script, borrar `APP_TOKEN` (o ver ahí la actual). La próxima contraseña que se escriba pasa a ser la nueva. `generarAppToken()` sigue disponible para poner una aleatoria.
+- Las llamadas pasan por un envoltorio de `fetch` en `elo/frontend/shared-engine.js`, así que el código nuevo que llame al webhook no tiene que hacer nada especial.
+
 ## Sync con GitHub
 
 Una tarea programada de Windows (`CineEloGitHubSync`) vigila la carpeta de Descargas por nuevos exports de `index.html` de Cine Elo y los sube solos a este repo.

@@ -1,4 +1,65 @@
+// ── Autenticación del webhook ──
+// La URL de este deployment es visible en el HTML de las páginas (y en el
+// repo), así que sin esto cualquiera que la tenga podría leer, editar o
+// borrar la Sheet. Cada pedido (GET o POST) tiene que traer ?token=<clave>
+// igual a la Script Property APP_TOKEN.
+// Primera vez (APP_TOKEN vacía): la primera clave que llega queda fijada
+// como APP_TOKEN — así alcanza con inventar una contraseña en la app, sin
+// pasos en el editor. Para cambiarla: borrar APP_TOKEN en Configuración del
+// proyecto → Propiedades del script, y la próxima clave que se escriba en
+// la app pasa a ser la nueva.
+var MIN_APP_TOKEN_LENGTH = 6;
+function _isAuthorized_(e) {
+  var props = PropertiesService.getScriptProperties();
+  var got = e && e.parameter && e.parameter.token;
+  var expected = props.getProperty('APP_TOKEN');
+  if (!expected) {
+    if (typeof got !== 'string' || got.length < MIN_APP_TOKEN_LENGTH) return false;
+    var lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    try {
+      expected = props.getProperty('APP_TOKEN');
+      if (!expected) {
+        props.setProperty('APP_TOKEN', got);
+        return true;
+      }
+    } finally {
+      lock.releaseLock();
+    }
+  }
+  if (typeof got !== 'string' || got.length !== expected.length) return false;
+  var diff = 0;
+  for (var i = 0; i < expected.length; i++) {
+    diff |= got.charCodeAt(i) ^ expected.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function _unauthorizedResponse_() {
+  var configured = !!PropertiesService.getScriptProperties().getProperty('APP_TOKEN');
+  return ContentService.createTextOutput(
+    JSON.stringify({
+      ok: false,
+      error: 'unauthorized',
+      msg: configured
+        ? 'Clave de acceso inválida o ausente.'
+        : 'Todavía no hay clave: escribí una de al menos ' + MIN_APP_TOKEN_LENGTH + ' caracteres y queda fijada.',
+    })
+  ).setMimeType(ContentService.MimeType.JSON);
+}
+
+// Correr a mano desde el editor de Apps Script. Genera una clave nueva,
+// la guarda en APP_TOKEN y la muestra en el log de ejecución. Rotarla
+// invalida la clave guardada en todos los navegadores (te la vuelven a pedir).
+function generarAppToken() {
+  var token = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+  PropertiesService.getScriptProperties().setProperty('APP_TOKEN', token);
+  Logger.log('APP_TOKEN nueva: ' + token);
+  return token;
+}
+
 function doPost(e) {
+  if (!_isAuthorized_(e)) return _unauthorizedResponse_();
   try {
     var data = JSON.parse(e.postData.contents);
 
@@ -1004,6 +1065,7 @@ function handleSnapshot(data) {
 }
 
 function doGet(e) {
+  if (!_isAuthorized_(e)) return _unauthorizedResponse_();
   if (e && e.parameter && e.parameter.action === 'pull') {
     return handlePull();
   }

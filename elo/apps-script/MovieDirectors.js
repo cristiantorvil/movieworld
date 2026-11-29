@@ -218,10 +218,13 @@ function _mdSetupFormulas_(ss) {
 }
 
 // max relations de DIRECTORS por puntos: cada película suma
-// (rating − 3) × vistas, y el máximo es la suma redondeada hacia abajo.
-// Una sola película da 0 con 3 o 3,5, 1 con 4 o 4,5, 2 con 5; una de 4 vista 3 veces cuenta
-// igual que tres películas de 4. Las de 3 o menos no suman ni restan. Se
-// agregan 2 si el director tiene "out", con tope MR_TOPE.
+// 2,25^(rating − 4) × (2·vistas − 1). Con base 2,25 cada medio punto de
+// rating multiplica el aporte por 1,5: 4 → 1, 4,5 → 1,5, 5 → 2,25,
+// 3,5 → 0,67, 3 → 0,44, 0,5 → 0,06. Cada revisión cuenta doble (una de 4
+// vista 3 veces aporta 5); sin rating no aporta. El máximo es la suma
+// redondeada hacia abajo con margen 0,25: sube al entero siguiente si le
+// falta menos de 0,25 (1,94 → 2, pero una sola película de 3,5 = 0,67 → 0).
+// Más 2 si el director tiene "out", con tope MR_TOPE.
 var MR_TOPE = 60;
 
 function aplicarMaxRelations() {
@@ -235,7 +238,7 @@ function aplicarMaxRelations() {
   // MOVIE_DIRECTORS P: puntos por fila; R-S: puntos agrupados por director.
   md.getRange(1, 16, md.getMaxRows(), 4).clearContent();
   md.getRange(1, 16).setFormula('={"points";ARRAYFORMULA(IF(B2:B="",,' +
-    'IF(E2:E>3,(E2:E-3)*IF(F2:F>0,F2:F,1),0)))}');
+    'IF(E2:E>0,2.25^(E2:E-4)*(2*IF(F2:F>0,F2:F,1)-1),0)))}');
   md.getRange(1, 18).setFormula('={"agg_director","points";IFERROR(QUERY(B2:P,' +
     '"select B, sum(P) where B is not null and P > 0 group by B label sum(P) \'\'",0))}');
   md.getRange(1, 16, 1, 4).setFontWeight('bold');
@@ -244,8 +247,10 @@ function aplicarMaxRelations() {
   var n = dirs.getLastRow() - 1;
   var want = [];
   for (var r = 2; r <= n + 1; r++) {
+    // + 0,250001: el margen de 0,25 más un poco para que una suma que debería
+    // dar justo x,75 (y en punto flotante queda en x,7499999…) también suba.
     want.push(['=MIN(' + MR_TOPE + ',ROUNDDOWN(IFERROR(VLOOKUP(' + col('director') + r + ',' +
-      MD_SHEET + '!$R:$S,2,FALSE),0))+IF(' + col('out') + r + '>0,2,0))']);
+      MD_SHEET + '!$R:$S,2,FALSE),0)+0.250001)+IF(' + col('out') + r + '>0,2,0))']);
   }
   var msg = _mdWithoutFilter_(dirs, function () {
     var range = dirs.getRange(2, dh['max relations'] + 1, n, 1);
