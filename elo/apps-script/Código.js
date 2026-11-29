@@ -87,6 +87,26 @@ function doPost(e) {
       return handleSetFieldsBatch(data.items || []);
     }
 
+    if (data && data.type === 'setDirectorFields') {
+      return handleSetDirectorFields(data.items || []);
+    }
+
+    if (data && data.type === 'addDirectors') {
+      return handleAddDirectors(data.items || []);
+    }
+
+    if (data && data.type === 'deleteDirectors') {
+      return handleDeleteDirectors(data.items || []);
+    }
+
+    if (data && data.type === 'replaceMovieDirectors') {
+      return handleReplaceMovieDirectors(data.items || []);
+    }
+
+    if (data && data.type === 'setRelationDirectors') {
+      return handleSetRelationDirectors(data.items || []);
+    }
+
     if (data && data.type === 'pullElo') {
       return handlePullElo(data.opIds || []);
     }
@@ -314,6 +334,260 @@ function doPost(e) {
 // perdió pero el cambio sí se escribió) no lo cuente dos veces.
 var ELO_OPS_COL = 'elo_ops';
 var ELO_OPS_KEEP = 60;
+
+// Rellena columnas curadas de DIRECTORS (id, portrait_path, language,
+// country) para una lista de directores, buscándolos por nombre exacto en la
+// columna A. Solo escribe en celdas vacías: nunca pisa un valor existente.
+// items: [{ director: 'S. S. Rajamouli', changes: { id: 147021, country: 'India' } }]
+var DIRECTOR_FILLABLE_COLS = ['id', 'portrait_path', 'language', 'country', 'movement', 'detail'];
+
+// MOVIE_DIRECTORS A:B (movie_id, director) hasta la última fila con id.
+function _mdReadPairs_() {
+  var md = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('MOVIE_DIRECTORS');
+  var vals = md.getRange(2, 1, Math.max(md.getMaxRows() - 1, 1), 2).getValues();
+  var last = 0;
+  vals.forEach(function (r, i) { if (r[0] !== '' && r[0] !== null) last = i + 1; });
+  return { sheet: md, pairs: vals.slice(0, last) };
+}
+
+function handlePullMovieDirectors() {
+  return _jsonOut_({ ok: true, rows: _mdReadPairs_().pairs });
+}
+
+// Reemplaza las filas de MOVIE_DIRECTORS de cada película indicada por una
+// fila por director, en el orden dado. Solo toca A:B (C en adelante son
+// fórmulas que se recalculan solas). Las demás películas quedan igual.
+// items: [{ movie_id: 10681, directors: ['Andrew Stanton'] }]
+function handleReplaceMovieDirectors(items) {
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+  } catch (e) {
+    return _jsonOut_({ ok: false, error: 'La Sheet está ocupada, probá de nuevo.' });
+  }
+  try {
+    var read = _mdReadPairs_(), md = read.sheet, pairs = read.pairs;
+    var repl = {};
+    (items || []).forEach(function (it) {
+      var dirs = (it.directors || []).map(function (d) { return String(d).trim(); }).filter(String);
+      if (it.movie_id !== '' && it.movie_id !== null && dirs.length) repl[String(it.movie_id)] = { id: it.movie_id, dirs: dirs };
+    });
+    var done = {}, out = [];
+    pairs.forEach(function (r) {
+      var k = String(r[0]);
+      if (!repl[k]) { out.push(r); return; }
+      if (done[k]) return;
+      done[k] = true;
+      repl[k].dirs.forEach(function (d) { out.push([r[0], d]); });
+    });
+    var added = 0;
+    Object.keys(repl).forEach(function (k) {
+      if (done[k]) return;
+      repl[k].dirs.forEach(function (d) { out.push([repl[k].id, d]); });
+      added++;
+    });
+    var need = out.length + 1;
+    if (md.getMaxRows() < need) md.insertRowsAfter(md.getMaxRows(), need - md.getMaxRows());
+    md.getRange(2, 1, Math.max(pairs.length, out.length), 2).clearContent();
+    if (out.length) md.getRange(2, 1, out.length, 2).setValues(out);
+    SpreadsheetApp.flush();
+    return _jsonOut_({ ok: true, before: pairs.length, after: out.length,
+      replaced: Object.keys(done).length, addedMovies: added });
+  } catch (err) {
+    return _jsonOut_({ ok: false, error: String(err) });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// Cambia target_director / source_director en RELATIONS. Cada item da la fila,
+// el lado, el nombre esperado y el nuevo; si la celda ya no tiene el nombre
+// esperado, no se toca.
+// items: [{ row: 12, side: 'target', from: 'Joel Coen & Ethan Coen', to: 'Joel Coen' }]
+function handleSetRelationDirectors(items) {
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+  } catch (e) {
+    return _jsonOut_({ ok: false, error: 'La Sheet está ocupada, probá de nuevo.' });
+  }
+  try {
+    var rel = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('RELATIONS');
+    var header = rel.getRange(1, 1, 1, rel.getLastColumn()).getValues()[0].map(function (h) { return String(h).trim(); });
+    var results = (items || []).map(function (it) {
+      var c = header.indexOf(it.side + '_director');
+      if (c < 0) return { row: it.row, ok: false, error: 'lado inválido' };
+      var cell = rel.getRange(Number(it.row), c + 1);
+      var cur = String(cell.getValue()).trim();
+      if (cur !== String(it.from).trim()) return { row: it.row, ok: false, error: 'tiene "' + cur + '"' };
+      cell.setValue(String(it.to).trim());
+      return { row: it.row, side: it.side, ok: true };
+    });
+    SpreadsheetApp.flush();
+    return _jsonOut_({ ok: true, results: results });
+  } catch (err) {
+    return _jsonOut_({ ok: false, error: String(err) });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// Borra filas de DIRECTORS. Cada item da la fila y el nombre que se espera
+// en la columna A; si no coincide (la hoja cambió), esa fila no se toca.
+// Se borran de abajo hacia arriba para que los números de fila no se corran.
+// items: [{ row: 889, director: 'Roger Donaldson' }]
+function handleDeleteDirectors(items) {
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+  } catch (e) {
+    return _jsonOut_({ ok: false, error: 'La Sheet está ocupada, probá de nuevo.' });
+  }
+  try {
+    var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('DIRECTORS');
+    var filter = sheet.getFilter();
+    if (filter) filter.remove();
+    var sorted = (items || []).slice().sort(function (a, b) { return Number(b.row) - Number(a.row); });
+    var results = sorted.map(function (it) {
+      var row = Number(it.row), name = String(it.director || '').trim();
+      if (!(row >= 2)) return { row: it.row, director: name, ok: false, error: 'fila inválida' };
+      var actual = String(sheet.getRange(row, 1).getValue()).trim();
+      if (actual !== name) return { row: row, director: name, ok: false, error: 'en esa fila está "' + actual + '"' };
+      sheet.deleteRow(row);
+      return { row: row, director: name, ok: true };
+    });
+    SpreadsheetApp.flush();
+    return _jsonOut_({ ok: true, results: results });
+  } catch (err) {
+    return _jsonOut_({ ok: false, error: String(err) });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleSetDirectorFields(items) {
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+  } catch (e) {
+    return _jsonOut_({ ok: false, error: 'La Sheet está ocupada, probá de nuevo.' });
+  }
+  try {
+    var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('DIRECTORS');
+    var filter = sheet.getFilter();
+    if (filter) filter.remove();
+    var values = sheet.getDataRange().getValues();
+    var header = values[0].map(function (h) { return String(h).trim(); });
+    var colIdx = {};
+    DIRECTOR_FILLABLE_COLS.forEach(function (c) {
+      var i = header.indexOf(c);
+      if (i < 0) throw new Error('DIRECTORS no tiene la columna "' + c + '"');
+      colIdx[c] = i;
+    });
+    var rowByName = {};
+    for (var r = 1; r < values.length; r++) {
+      var name = String(values[r][0]).trim();
+      if (name && rowByName[name] === undefined) rowByName[name] = r;
+    }
+    var results = (items || []).map(function (it) {
+      var name = String((it && it.director) || '').trim();
+      var r = rowByName[name];
+      if (r === undefined) return { director: name, ok: false, error: 'no encontrado' };
+      var written = [], skipped = [];
+      Object.keys((it && it.changes) || {}).forEach(function (c) {
+        if (colIdx[c] === undefined) { skipped.push(c + ' (columna no permitida)'); return; }
+        var cur = values[r][colIdx[c]];
+        // overwrite: true corrige un valor existente (ej. un id equivocado).
+        if (cur !== '' && cur !== null && !(it && it.overwrite)) { skipped.push(c + ' (ya tenía valor)'); return; }
+        sheet.getRange(r + 1, colIdx[c] + 1).setValue(it.changes[c]);
+        values[r][colIdx[c]] = it.changes[c];
+        written.push(c);
+      });
+      return { director: name, ok: true, row: r + 1, written: written, skipped: skipped };
+    });
+    SpreadsheetApp.flush();
+    return _jsonOut_({ ok: true, results: results });
+  } catch (err) {
+    return _jsonOut_({ ok: false, error: String(err) });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// Agrega directores nuevos al final de DIRECTORS. Cada fila nueva copia (en
+// R1C1, así las referencias quedan relativas a su propia fila) las fórmulas
+// por fila de la última fila con director; las columnas que se calculan con
+// un ARRAYFORMULA en el encabezado no tienen fórmula en el cuerpo y quedan
+// vacías. Después escribe el nombre y los campos curados permitidos.
+// Un nombre que ya existe en DIRECTORS se salta.
+// items: [{ director: 'Ross White', changes: { id: 123, country: 'UK' } }]
+function handleAddDirectors(items) {
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+  } catch (e) {
+    return _jsonOut_({ ok: false, error: 'La Sheet está ocupada, probá de nuevo.' });
+  }
+  try {
+    var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('DIRECTORS');
+    var filter = sheet.getFilter();
+    if (filter) filter.remove();
+    var lastCol = sheet.getLastColumn();
+    var header = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h).trim(); });
+    var colIdx = {};
+    DIRECTOR_FILLABLE_COLS.forEach(function (c) {
+      var i = header.indexOf(c);
+      if (i < 0) throw new Error('DIRECTORS no tiene la columna "' + c + '"');
+      colIdx[c] = i;
+    });
+    var names = sheet.getRange(1, 1, sheet.getMaxRows(), 1).getValues();
+    var lastRow = 1, existing = {};
+    names.forEach(function (r, i) {
+      var n = String(r[0]).trim();
+      if (i > 0 && n) { lastRow = i + 1; existing[n] = true; }
+    });
+    var template = sheet.getRange(lastRow, 1, 1, lastCol).getFormulasR1C1()[0];
+
+    var toAdd = [], results = [];
+    (items || []).forEach(function (it) {
+      var name = String((it && it.director) || '').trim();
+      if (!name) return;
+      if (existing[name]) { results.push({ director: name, ok: false, error: 'ya existe' }); return; }
+      existing[name] = true;
+      toAdd.push(it);
+    });
+    if (toAdd.length) {
+      var start = lastRow + 1;
+      if (sheet.getMaxRows() < start + toAdd.length - 1) {
+        sheet.insertRowsAfter(sheet.getMaxRows(), start + toAdd.length - 1 - sheet.getMaxRows());
+      }
+      var formulas = toAdd.map(function () { return template.slice(); });
+      // Solo las columnas con fórmula en la plantilla; el resto no se toca.
+      template.forEach(function (f, c) {
+        if (!f) return;
+        sheet.getRange(start, c + 1, toAdd.length, 1)
+          .setFormulasR1C1(formulas.map(function (row) { return [row[c]]; }));
+      });
+      sheet.getRange(start, 1, toAdd.length, 1)
+        .setValues(toAdd.map(function (it) { return [String(it.director).trim()]; }));
+      toAdd.forEach(function (it, k) {
+        var written = [];
+        Object.keys(it.changes || {}).forEach(function (c) {
+          if (colIdx[c] === undefined) return;
+          sheet.getRange(start + k, colIdx[c] + 1).setValue(it.changes[c]);
+          written.push(c);
+        });
+        results.push({ director: String(it.director).trim(), ok: true, row: start + k, written: written });
+      });
+    }
+    SpreadsheetApp.flush();
+    return _jsonOut_({ ok: true, templateRow: lastRow, results: results });
+  } catch (err) {
+    return _jsonOut_({ ok: false, error: String(err) });
+  } finally {
+    lock.releaseLock();
+  }
+}
 
 function _jsonOut_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
@@ -794,6 +1068,18 @@ function doGet(e) {
   if (!_isAuthorized_(e)) return _unauthorizedResponse_();
   if (e && e.parameter && e.parameter.action === 'pull') {
     return handlePull();
+  }
+  if (e && e.parameter && e.parameter.action === 'pullMovieDirectors') {
+    return handlePullMovieDirectors();
+  }
+  if (e && e.parameter && e.parameter.action === 'fixDirectorsHeader') {
+    // DIRECTORS!A1 tiene que decir "director": lo usan MovieDirectors.js y
+    // grafo.ipynb. Solo escribe si la celda está vacía.
+    var dsh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('DIRECTORS');
+    var a1 = dsh.getRange(1, 1);
+    var before = String(a1.getValue());
+    if (before.trim() === '') a1.setValue('director');
+    return _jsonOut_({ ok: true, before: before, after: String(a1.getValue()) });
   }
   if (e && e.parameter && e.parameter.action === 'pullWatchlist') {
     return handlePullWatchlist();
