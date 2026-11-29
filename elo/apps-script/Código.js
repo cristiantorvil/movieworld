@@ -602,9 +602,10 @@ function _jsonOut_(obj) {
 // repiten entre sí, así que una temporada usa id "tv<serie>s<temporada>"
 // (ej. tv1396s1): nunca choca con un id numérico de película y todo lo que
 // ya busca filas por id (duelos, setFields, borrar) sigue funcionando igual.
-// `director` queda vacío a propósito: creador y directores de episodios son
-// figuras distintas (van en `creator` y `season_directors`), y así las
-// temporadas no entran a MOVIE_DIRECTORS ni a las cuentas de DIRECTORS.
+// `director` lleva al creador del show (el "autor" de la serie), así las
+// temporadas cuentan en MOVIE_DIRECTORS/DIRECTORS como sus películas. Si TMDB
+// no tiene creador pero toda la temporada la dirigió una sola persona (ej.
+// mucho anime), va esa. `creator` y `season_directors` guardan el detalle.
 var SEASON_COLS = ['type', 'creator', 'show_id', 'season_number', 'season_directors'];
 
 function _isMovieTmdbId_(id) {
@@ -688,11 +689,12 @@ function handleAddSeasons(items) {
       });
       var nSeasons = (d.seasons || []).filter(function (x) { return x.season_number > 0; }).length;
       var airDate = se.air_date || d.first_air_date || '';
+      var creators = (d.created_by || []).map(function (c) { return c.name; });
       var fields = {
         id: 'tv' + r.show.showId + 's' + r.number,
         movie: nSeasons > 1 ? d.name + ' · T' + r.number : d.name,
         year: airDate ? Number(airDate.substring(0, 4)) : '',
-        director: '',
+        director: creators.length ? creators.join(', ') : (dirs.length === 1 ? dirs[0] : ''),
         genre: (d.genres || []).map(function (g) { return g.name; }).join(', '),
         rating: 0,
         diary_count: 0,
@@ -705,7 +707,7 @@ function handleAddSeasons(items) {
         vote_count: d.vote_count || '',
         backdrop_path: d.backdrop_path || '',
         type: 'season',
-        creator: (d.created_by || []).map(function (c) { return c.name; }).join(', '),
+        creator: creators.join(', '),
         show_id: Number(r.show.showId),
         season_number: r.number,
         season_directors: dirs.join(', '),

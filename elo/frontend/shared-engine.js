@@ -217,7 +217,7 @@ export const META_FIELDS = [
   { key: "backdrop" },
   { key: "imdbId" },
   // Series: "season" en las temporadas ('' en películas) y el creador de la
-  // serie (las temporadas no tienen `director`, ver handleAddSeasons).
+  // serie (que también va en `director`, ver handleAddSeasons).
   { key: "type" },
   { key: "creator" },
 ];
