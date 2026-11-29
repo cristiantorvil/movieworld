@@ -532,6 +532,11 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
   const [rankFilterDirector, setRankFilterDirector] = useState("");
   const [rankFilterGenre, setRankFilterGenre] = useState("");
   const [rankFilterDecade, setRankFilterDecade] = useState("all");
+  // Rango de años del Ranking: null = sin tope por ese lado (así, si
+  // cambia el catálogo o el modo, el extremo sigue al año real más viejo
+  // o más nuevo en vez de quedar clavado en un valor viejo).
+  const [rankYearMin, setRankYearMin] = useState(null);
+  const [rankYearMax, setRankYearMax] = useState(null);
   // Corto = 40 min o menos (mismo corte que usa la Academia para "Short
   // Film" — el runtime de TMDB no siempre lo marca como género aparte).
   const [rankFilterShorts, setRankFilterShorts] = useState(false);
@@ -1778,6 +1783,14 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
       const d = Number(rankFilterDecade);
       list = list.filter((m) => m.year && Math.floor(m.year / 10) * 10 === d);
     }
+    if (rankYearMin != null || rankYearMax != null) {
+      const lo = rankYearMin ?? -Infinity;
+      const hi = rankYearMax ?? Infinity;
+      list = list.filter((m) => {
+        const y = Number(m.year);
+        return y > 0 && y >= lo && y <= hi;
+      });
+    }
     if (rankFilterShorts) {
       list = list.filter((m) => m.runtime > 0 && m.runtime <= 40);
     }
@@ -1788,10 +1801,15 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
       list = list.slice().reverse();
     }
     return list;
-  }, [modeRanking, rankFilterDirector, rankFilterGenre, rankFilterDecade, rankFilterShorts, rankReversed]);
+  }, [modeRanking, rankFilterDirector, rankFilterGenre, rankFilterDecade, rankYearMin, rankYearMax, rankFilterShorts, rankReversed]);
 
   const hasRankFilters =
-    rankFilterDirector || rankFilterGenre || rankFilterDecade !== "all" || rankFilterShorts;
+    rankFilterDirector ||
+    rankFilterGenre ||
+    rankFilterDecade !== "all" ||
+    rankYearMin != null ||
+    rankYearMax != null ||
+    rankFilterShorts;
 
   const duelPool = useMemo(() => {
     if (!movies) return [];
@@ -3366,6 +3384,24 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                       </select>
                     </label>
 
+                    <label className="filter-label">
+                      Años
+                      <span className="filter-range-value">
+                        {rankYearMin ?? yearBounds[0]} — {rankYearMax ?? yearBounds[1]}
+                      </span>
+                      <DualRangeSlider
+                        min={yearBounds[0]}
+                        max={yearBounds[1]}
+                        step={1}
+                        valueMin={Math.max(rankYearMin ?? yearBounds[0], yearBounds[0])}
+                        valueMax={Math.min(rankYearMax ?? yearBounds[1], yearBounds[1])}
+                        onChange={(newMin, newMax) => {
+                          setRankYearMin(newMin <= yearBounds[0] ? null : newMin);
+                          setRankYearMax(newMax >= yearBounds[1] ? null : newMax);
+                        }}
+                      />
+                    </label>
+
                     <label className="filter-label filter-checkbox">
                       <input
                         type="checkbox"
@@ -3382,6 +3418,8 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                           setRankFilterDirector("");
                           setRankFilterGenre("");
                           setRankFilterDecade("all");
+                          setRankYearMin(null);
+                          setRankYearMax(null);
                           setRankFilterShorts(false);
                         }}
                       >
