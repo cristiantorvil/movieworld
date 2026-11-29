@@ -3678,23 +3678,45 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                       </select>
                     </label>
 
-                    <label className="filter-label">
+                    <div className="filter-label">
                       Años
-                      <span className="filter-range-value">
-                        {rankYearMin ?? yearBounds[0]} — {rankYearMax ?? yearBounds[1]}
-                      </span>
-                      <DualRangeSlider
-                        min={yearBounds[0]}
-                        max={yearBounds[1]}
-                        step={1}
-                        valueMin={Math.max(rankYearMin ?? yearBounds[0], yearBounds[0])}
-                        valueMax={Math.min(rankYearMax ?? yearBounds[1], yearBounds[1])}
-                        onChange={(newMin, newMax) => {
-                          setRankYearMin(newMin <= yearBounds[0] ? null : newMin);
-                          setRankYearMax(newMax >= yearBounds[1] ? null : newMax);
-                        }}
-                      />
-                    </label>
+                      <div style={{ display: "flex", gap: 8 }}>
+                        <select
+                          className="filter-select"
+                          aria-label="Año desde"
+                          value={rankYearMin ?? ""}
+                          onChange={(e) => {
+                            const v = e.target.value === "" ? null : Number(e.target.value);
+                            setRankYearMin(v);
+                            if (v != null && rankYearMax != null && rankYearMax < v) setRankYearMax(v);
+                          }}
+                        >
+                          <option value="">Desde: todos</option>
+                          {yearsList.map((y) => (
+                            <option key={y} value={y}>
+                              Desde {y}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          className="filter-select"
+                          aria-label="Año hasta"
+                          value={rankYearMax ?? ""}
+                          onChange={(e) => {
+                            const v = e.target.value === "" ? null : Number(e.target.value);
+                            setRankYearMax(v);
+                            if (v != null && rankYearMin != null && rankYearMin > v) setRankYearMin(v);
+                          }}
+                        >
+                          <option value="">Hasta: todos</option>
+                          {yearsList.map((y) => (
+                            <option key={y} value={y}>
+                              Hasta {y}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
 
                     {!isWL && maxPlays > 1 && (
                       <label className="filter-label">
