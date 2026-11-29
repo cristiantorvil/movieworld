@@ -605,8 +605,8 @@ function _jsonOut_(obj) {
 // `director` lleva al creador del show (el "autor" de la serie), así las
 // temporadas cuentan en MOVIE_DIRECTORS/DIRECTORS como sus películas. Si TMDB
 // no tiene creador pero toda la temporada la dirigió una sola persona (ej.
-// mucho anime), va esa. `creator` y `season_directors` guardan el detalle.
-var SEASON_COLS = ['type', 'creator', 'show_id', 'season_number', 'season_directors'];
+// mucho anime), va esa. `season_directors` guarda los directores de episodios.
+var SEASON_COLS = ['type', 'show_id', 'season_number', 'season_directors'];
 
 function _isMovieTmdbId_(id) {
   return /^\d+$/.test(String(id || '').trim());
@@ -707,7 +707,6 @@ function handleAddSeasons(items) {
         vote_count: d.vote_count || '',
         backdrop_path: d.backdrop_path || '',
         type: 'season',
-        creator: creators.join(', '),
         show_id: Number(r.show.showId),
         season_number: r.number,
         season_directors: dirs.join(', '),
@@ -3180,7 +3179,6 @@ function handlePull() {
       { col: header.indexOf('backdrop_path'), key: 'backdrop' },
       { col: header.indexOf('imdb_id'), key: 'imdbId' },
       { col: header.indexOf('type'), key: 'type' },
-      { col: header.indexOf('creator'), key: 'creator' },
     ];
     // Campos numéricos: null si no hay columna o celda vacía, en vez de ''.
     var numFields = [

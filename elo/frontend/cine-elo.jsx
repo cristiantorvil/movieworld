@@ -27,7 +27,6 @@ import {
   bulkPushToSheet,
   postJson,
   isSeason,
-  madeBy,
 } from "../shared-engine.js";
 
 // Qué se ve en toda la app: solo películas, solo temporadas de series, o
@@ -1427,8 +1426,8 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
       setPair(null);
       return;
     }
-    const poolA = modeMovies.filter((m) => madeBy(m) === directorDuelA);
-    const poolB = modeMovies.filter((m) => madeBy(m) === directorDuelB);
+    const poolA = modeMovies.filter((m) => m.director === directorDuelA);
+    const poolB = modeMovies.filter((m) => m.director === directorDuelB);
     if (poolA.length === 0 || poolB.length === 0) {
       setPair(null);
       return;
@@ -1674,7 +1673,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
   const directorsList = useMemo(() => {
     const set = new Set();
     modeMovies.forEach((m) => {
-      if (madeBy(m)) set.add(madeBy(m));
+      if (m.director) set.add(m.director);
     });
     return [...set].sort((a, b) => a.localeCompare(b));
   }, [modeMovies]);
@@ -1865,7 +1864,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
     // quiero ver primero". Mezclarlas no tiene sentido en ninguno de los dos.
     let list = modeRanking;
     if (rankFilterDirector) {
-      list = list.filter((m) => madeBy(m) === rankFilterDirector);
+      list = list.filter((m) => m.director === rankFilterDirector);
     }
     if (rankFilterGenre) {
       list = list.filter(
@@ -1950,7 +1949,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
     }
 
     if (duelDirector) {
-      pool = pool.filter((m) => madeBy(m) === duelDirector);
+      pool = pool.filter((m) => m.director === duelDirector);
     }
     if (duelGenre) {
       pool = pool.filter(
@@ -3561,9 +3560,9 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                                   </span>
                                 ) : null}
                               </span>
-                              {madeBy(m) && (
+                              {m.director && (
                                 <span className="movie-card-director">
-                                  {madeBy(m)}
+                                  {m.director}
                                 </span>
                               )}
                               <span className="movie-card-elo">
@@ -4110,7 +4109,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                           {champ.title}
                           {champ.year ? ` (${champ.year})` : ""}
                         </p>
-                        <p className="empty-body">{madeBy(champ)}</p>
+                        <p className="empty-body">{champ.director}</p>
                       </>
                     )}
                     <button className="btn-gold" onClick={resetTournament}>
@@ -4157,9 +4156,9 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                                     </span>
                                   ) : null}
                                 </span>
-                                {madeBy(m) && (
+                                {m.director && (
                                   <span className="movie-card-director">
-                                    {madeBy(m)}
+                                    {m.director}
                                   </span>
                                 )}
                                 <span className="movie-card-elo">

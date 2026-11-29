@@ -216,10 +216,9 @@ export const META_FIELDS = [
   { key: "tagline" },
   { key: "backdrop" },
   { key: "imdbId" },
-  // Series: "season" en las temporadas ('' en películas) y el creador de la
-  // serie (que también va en `director`, ver handleAddSeasons).
+  // Series: "season" en las temporadas ('' en películas). Su `director` es
+  // el creador del show (ver handleAddSeasons).
   { key: "type" },
-  { key: "creator" },
 ];
 
 // Temporada de serie (id "tv<serie>s<n>" en la Sheet) vs. película.
@@ -227,11 +226,6 @@ export function isSeason(m) {
   return !!m && m.type === "season";
 }
 
-// Quién firma la obra para mostrar/filtrar: director en películas, creador
-// en temporadas de series.
-export function madeBy(m) {
-  return (m && (m.director || m.creator)) || "";
-}
 
 // Pisa los movies locales con lo que haya en el Sheet (progreso + metadata
 // de TMDB), y agrega las que estén en el Sheet pero no localmente — misma
