@@ -1010,6 +1010,15 @@ function doGet(e) {
   if (e && e.parameter && e.parameter.action === 'pullMovieDirectors') {
     return handlePullMovieDirectors();
   }
+  if (e && e.parameter && e.parameter.action === 'fixDirectorsHeader') {
+    // DIRECTORS!A1 tiene que decir "director": lo usan MovieDirectors.js y
+    // grafo.ipynb. Solo escribe si la celda está vacía.
+    var dsh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('DIRECTORS');
+    var a1 = dsh.getRange(1, 1);
+    var before = String(a1.getValue());
+    if (before.trim() === '') a1.setValue('director');
+    return _jsonOut_({ ok: true, before: before, after: String(a1.getValue()) });
+  }
   if (e && e.parameter && e.parameter.action === 'pullWatchlist') {
     return handlePullWatchlist();
   }
