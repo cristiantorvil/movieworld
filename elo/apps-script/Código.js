@@ -111,6 +111,10 @@ function doPost(e) {
       return handleAddSeasons(data.items || []);
     }
 
+    if (data && data.type === 'importSerializd') {
+      return handleImportSerializd();
+    }
+
     if (data && data.type === 'pullElo') {
       return handlePullElo(data.opIds || []);
     }
@@ -616,14 +620,55 @@ function _isMovieTmdbId_(id) {
 // cada serie que todavía no estén. rating 0 = sin puntuar (queda en
 // Watchlist hasta que se marque vista con nota, como una peli).
 function handleAddSeasons(items) {
-  var apiKey = getTmdbApiKey_();
-  if (!apiKey) return _jsonOut_({ ok: false, error: 'Falta configurar TMDB_API_KEY en Script Properties.' });
   var lock = LockService.getScriptLock();
   try {
     lock.waitLock(15000);
   } catch (e) {
     return _jsonOut_({ ok: false, error: 'La Sheet está ocupada, probá de nuevo.' });
   }
+  try {
+    return _jsonOut_(_addSeasons_(items));
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// Importación única de las series de Serializd (series_serializd.csv, en el
+// repo). Se hace de a SERIALIZD_CHUNK series por llamada para no pasar el
+// límite de tiempo de Apps Script; el avance queda en la Script Property
+// SERIALIZD_OFFSET, así que la app la llama en loop hasta `done` y, una vez
+// terminada, cualquier llamada nueva no hace nada (borrar la property para
+// repetirla). Las temporadas entran sin nota (Watchlist).
+var SERIALIZD_IDS = [43,64513,10283,4589,65495,246,119100,4613,60059,39754,42009,61222,1621,1396,80671,18347,30991,42699,75208,81349,12609,12971,33153,60622,2207,67070,2742,1668,615,70573,35466,40075,88329,537,1425,1100,19614,2710,222023,312697,67195,84958,34001,4607,86831,67744,2004,279471,73411,61889,38472,64254,1421,849,62560,63351,82193,92830,63926,109939,61617,8592,110492,6024,115497,1554,60625,2723,65170,1400,61664,19885,1274,90705,93405,61175,66732,84777,65708,92432,128876,1418,76479,65494,74577,69478,2490,54344,33880,76887,70331,96713,2316,2996,87739,204284,456,247767,36243,1402,1438,62699,46638,63535,75214,85271,63247,91363,83631,14769];
+var SERIALIZD_CHUNK = 4;
+
+function handleImportSerializd() {
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+  } catch (e) {
+    return _jsonOut_({ ok: false, error: 'La Sheet está ocupada, probá de nuevo.' });
+  }
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var offset = Number(props.getProperty('SERIALIZD_OFFSET') || 0);
+    var total = SERIALIZD_IDS.length;
+    if (offset >= total) return _jsonOut_({ ok: true, done: true, offset: total, total: total, created: [], errors: [] });
+    var chunk = SERIALIZD_IDS.slice(offset, offset + SERIALIZD_CHUNK).map(function (id) { return { showId: id }; });
+    var res = _addSeasons_(chunk);
+    if (!res.ok) return _jsonOut_(res);
+    offset = Math.min(offset + SERIALIZD_CHUNK, total);
+    props.setProperty('SERIALIZD_OFFSET', String(offset));
+    return _jsonOut_({ ok: true, done: offset >= total, offset: offset, total: total, created: res.created, errors: res.errors });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// Núcleo de addSeasons, sin lock (lo toma quien llama). Devuelve un objeto.
+function _addSeasons_(items) {
+  var apiKey = getTmdbApiKey_();
+  if (!apiKey) return { ok: false, error: 'Falta configurar TMDB_API_KEY en Script Properties.' };
   try {
     var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('MOVIES');
     var filter = sheet.getFilter();
@@ -724,11 +769,9 @@ function handleAddSeasons(items) {
       sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, header.length).setValues(rows);
     }
     SpreadsheetApp.flush();
-    return _jsonOut_({ ok: true, created: created, errors: errors });
+    return { ok: true, created: created, errors: errors };
   } catch (err) {
-    return _jsonOut_({ ok: false, error: String(err) });
-  } finally {
-    lock.releaseLock();
+    return { ok: false, error: String(err) };
   }
 }
 
@@ -1233,7 +1276,7 @@ function doGet(e) {
     return handlePullHistory();
   }
   if (e && e.parameter && e.parameter.action === 'tmdbSearch') {
-    return handleTmdbSearch(e.parameter.query || '');
+    return handleTmdbSearch(e.parameter.query || '', e.parameter.kind || '');
   }
   if (e && e.parameter && e.parameter.action === 'tmdbSearchWide') {
     return handleTmdbSearchWide(e.parameter.query || '', e.parameter.year || '');
@@ -2281,7 +2324,8 @@ function getTmdbApiKey_() {
   return PropertiesService.getScriptProperties().getProperty('TMDB_API_KEY');
 }
 
-function handleTmdbSearch(query) {
+// kind = 'tv' busca series (para agregar temporadas desde el form).
+function handleTmdbSearch(query, kind) {
   try {
     var apiKey = getTmdbApiKey_();
     if (!apiKey) {
@@ -2294,16 +2338,18 @@ function handleTmdbSearch(query) {
         JSON.stringify({ ok: true, results: [] })
       ).setMimeType(ContentService.MimeType.JSON);
     }
-    var url = 'https://api.themoviedb.org/3/search/movie?api_key=' +
+    var tv = kind === 'tv';
+    var url = 'https://api.themoviedb.org/3/search/' + (tv ? 'tv' : 'movie') + '?api_key=' +
       encodeURIComponent(apiKey) + '&query=' + encodeURIComponent(query) +
       '&language=en-US&include_adult=false';
     var resp = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
     var json = JSON.parse(resp.getContentText());
     var results = (json.results || []).slice(0, 6).map(function (m) {
+      var date = tv ? m.first_air_date : m.release_date;
       return {
         tmdbId: m.id,
-        title: m.title,
-        year: m.release_date ? m.release_date.substring(0, 4) : '',
+        title: tv ? m.name : m.title,
+        year: date ? date.substring(0, 4) : '',
         poster: m.poster_path || '',
       };
     });
