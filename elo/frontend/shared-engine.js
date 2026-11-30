@@ -223,7 +223,8 @@ export const META_FIELDS = [
 
 // Temporada de serie (id "tv<serie>s<n>" en la Sheet) vs. película.
 export function isSeason(m) {
-  return !!m && m.type === "season";
+  // Por id también: el pull liviano trae filas nuevas sin `type`.
+  return !!m && (m.type === "season" || /^tv\d+s\d+$/.test(String(m.tmdbId || "")));
 }
 
 
