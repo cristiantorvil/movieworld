@@ -47,6 +47,16 @@ function readMediaFilter() {
     return "movies";
   }
 }
+// "Ubicar con duelos": al marcar vista una peli de la Watchlist, ir a Vistas
+// a ubicarla con duelos. Apagado sirve para puntuar varias seguidas.
+const AUTO_PLACEMENT_KEY = "cine-elo-auto-placement";
+function readAutoPlacement() {
+  try {
+    return localStorage.getItem(AUTO_PLACEMENT_KEY) !== "off";
+  } catch (e) {
+    return true;
+  }
+}
 function matchesMedia(m, media) {
   if (media === "all") return true;
   return media === "series" ? isSeason(m) : !isSeason(m);
@@ -405,6 +415,15 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
     try {
       localStorage.setItem(MEDIA_KEY, v);
     } catch (e) {}
+  }, []);
+  const [autoPlacement, setAutoPlacementState] = useState(readAutoPlacement);
+  const toggleAutoPlacement = useCallback(() => {
+    setAutoPlacementState((v) => {
+      try {
+        localStorage.setItem(AUTO_PLACEMENT_KEY, v ? "off" : "on");
+      } catch (e) {}
+      return !v;
+    });
   }, []);
   const inMode = useCallback(
     (m) => isWatchlistMovie(m) === isWL && matchesMedia(m, media),
@@ -2859,7 +2878,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
           comparisons: Number(movie.comparisons) || 0,
           wins: Number(movie.wins) || 0,
         };
-        if (becomingRated && isWL && onModeChange) {
+        if (becomingRated && isWL && onModeChange && autoPlacement) {
           // Recién vista: directo a Vistas a ubicarla con duelos 1 vs 1. El
           // "deshacer" pasa al banner de ubicación (el toast de esta
           // instancia se pierde al desmontarse).
@@ -2913,7 +2932,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
         );
       }
     },
-    [pair, refreshPending, showToast, isWL, onModeChange]
+    [pair, refreshPending, showToast, isWL, onModeChange, autoPlacement]
   );
 
   // Arranque de la ubicación: mismos filtros limpios que "duelear esta
@@ -3014,6 +3033,19 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
               </button>
             ))}
           </div>
+          {isWL && (
+            <div className="mode-switch media-switch">
+              <button
+                type="button"
+                className={"mode-btn" + (autoPlacement ? " active" : "")}
+                aria-pressed={autoPlacement}
+                onClick={toggleAutoPlacement}
+                title="Al marcar una como vista, ir a Vistas a ubicarla con duelos"
+              >
+                🎯 Ubicar con duelos: {autoPlacement ? "sí" : "no"}
+              </button>
+            </div>
+          )}
           {/* Todo es automático (cada duelo se sube al toque, lo pendiente se
               reintenta solo cada 20s, y la Sheet se relee al volver a la
               pestaña y cada 3 min). El ⟳ solo fuerza hacerlo ya. */}
