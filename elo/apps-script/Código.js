@@ -107,6 +107,10 @@ function doPost(e) {
       return handleSetRelationDirectors(data.items || []);
     }
 
+    if (data && data.type === 'addSeasons') {
+      return handleAddSeasons(data.items || []);
+    }
+
     if (data && data.type === 'pullElo') {
       return handlePullElo(data.opIds || []);
     }
@@ -591,6 +595,141 @@ function handleAddDirectors(items) {
 
 function _jsonOut_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+// ── Series: una fila por temporada en MOVIES ──
+// Los ids de TMDB de series y de películas son espacios distintos y se
+// repiten entre sí, así que una temporada usa id "tv<serie>s<temporada>"
+// (ej. tv1396s1): nunca choca con un id numérico de película y todo lo que
+// ya busca filas por id (duelos, setFields, borrar) sigue funcionando igual.
+// `director` lleva al creador del show (el "autor" de la serie), así las
+// temporadas cuentan en MOVIE_DIRECTORS/DIRECTORS como sus películas. Si TMDB
+// no tiene creador pero toda la temporada la dirigió una sola persona (ej.
+// mucho anime), va esa. `season_directors` guarda los directores de episodios.
+var SEASON_COLS = ['type', 'show_id', 'season_number', 'season_directors'];
+
+function _isMovieTmdbId_(id) {
+  return /^\d+$/.test(String(id || '').trim());
+}
+
+// items: [{showId}] — agrega todas las temporadas (sin "Specials", la 0) de
+// cada serie que todavía no estén. rating 0 = sin puntuar (queda en
+// Watchlist hasta que se marque vista con nota, como una peli).
+function handleAddSeasons(items) {
+  var apiKey = getTmdbApiKey_();
+  if (!apiKey) return _jsonOut_({ ok: false, error: 'Falta configurar TMDB_API_KEY en Script Properties.' });
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+  } catch (e) {
+    return _jsonOut_({ ok: false, error: 'La Sheet está ocupada, probá de nuevo.' });
+  }
+  try {
+    var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('MOVIES');
+    var filter = sheet.getFilter();
+    if (filter) filter.remove();
+    var lastCol = sheet.getLastColumn();
+    var header = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h).trim(); });
+    var missing = SEASON_COLS.filter(function (c) { return header.indexOf(c) === -1; });
+    if (missing.length) {
+      sheet.getRange(1, lastCol + 1, 1, missing.length).setValues([missing]);
+      header = header.concat(missing);
+    }
+    var col = function (name) { return header.indexOf(name); };
+    var n = Math.max(sheet.getLastRow() - 1, 0);
+    var existing = {};
+    if (n) {
+      sheet.getRange(2, col('id') + 1, n, 1).getValues().forEach(function (r) {
+        if (r[0] !== '' && r[0] !== null) existing[String(r[0]).trim()] = true;
+      });
+    }
+    var q = '?api_key=' + encodeURIComponent(apiKey) + '&language=en-US';
+    var base = 'https://api.themoviedb.org/3/tv/';
+
+    var showIds = (items || []).map(function (it) { return String(it.showId || '').trim(); })
+      .filter(function (id) { return _isMovieTmdbId_(id); });
+    var shows = UrlFetchApp.fetchAll(showIds.map(function (id) {
+      return { url: base + id + q, muteHttpExceptions: true };
+    })).map(function (res, i) {
+      if (res.getResponseCode() !== 200) return { showId: showIds[i], error: 'TMDB ' + res.getResponseCode() };
+      return { showId: showIds[i], d: JSON.parse(res.getContentText()) };
+    });
+
+    var seasonReqs = [];
+    shows.forEach(function (s) {
+      if (!s.d) return;
+      (s.d.seasons || []).forEach(function (se) {
+        if (!se.season_number) return; // 0 = Specials
+        if (existing['tv' + s.showId + 's' + se.season_number]) return;
+        seasonReqs.push({ show: s, number: se.season_number });
+      });
+    });
+    var seasonRes = UrlFetchApp.fetchAll(seasonReqs.map(function (r) {
+      return { url: base + r.show.showId + '/season/' + r.number + q, muteHttpExceptions: true };
+    }));
+
+    var rows = [];
+    var created = [];
+    var errors = shows.filter(function (s) { return s.error; }).map(function (s) { return s.showId + ': ' + s.error; });
+    seasonReqs.forEach(function (r, i) {
+      var res = seasonRes[i];
+      if (res.getResponseCode() !== 200) {
+        errors.push(r.show.showId + ' T' + r.number + ': TMDB ' + res.getResponseCode());
+        return;
+      }
+      var se = JSON.parse(res.getContentText());
+      var d = r.show.d;
+      var eps = se.episodes || [];
+      var runtime = eps.reduce(function (acc, ep) { return acc + (Number(ep.runtime) || 0); }, 0);
+      var dirs = [];
+      eps.forEach(function (ep) {
+        (ep.crew || []).forEach(function (c) {
+          if (c.job === 'Director' && dirs.indexOf(c.name) === -1) dirs.push(c.name);
+        });
+      });
+      var nSeasons = (d.seasons || []).filter(function (x) { return x.season_number > 0; }).length;
+      var airDate = se.air_date || d.first_air_date || '';
+      var creators = (d.created_by || []).map(function (c) { return c.name; });
+      var fields = {
+        id: 'tv' + r.show.showId + 's' + r.number,
+        movie: nSeasons > 1 ? d.name + ' · T' + r.number : d.name,
+        year: airDate ? Number(airDate.substring(0, 4)) : '',
+        director: creators.length ? creators.join(', ') : (dirs.length === 1 ? dirs[0] : ''),
+        genre: (d.genres || []).map(function (g) { return g.name; }).join(', '),
+        rating: 0,
+        diary_count: 0,
+        poster_path: se.poster_path || d.poster_path || '',
+        country: (d.production_countries || []).map(function (c) { return c.name; }).join(', '),
+        original_language: d.original_language || '',
+        runtime: runtime || '',
+        overview: se.overview || d.overview || '',
+        vote_average: se.vote_average || d.vote_average || '',
+        vote_count: d.vote_count || '',
+        backdrop_path: d.backdrop_path || '',
+        type: 'season',
+        show_id: Number(r.show.showId),
+        season_number: r.number,
+        season_directors: dirs.join(', '),
+      };
+      var row = new Array(header.length).fill('');
+      Object.keys(fields).forEach(function (k) {
+        var c = col(k);
+        if (c > -1) row[c] = fields[k];
+      });
+      rows.push(row);
+      created.push(fields.movie);
+      existing[fields.id] = true;
+    });
+    if (rows.length) {
+      sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, header.length).setValues(rows);
+    }
+    SpreadsheetApp.flush();
+    return _jsonOut_({ ok: true, created: created, errors: errors });
+  } catch (err) {
+    return _jsonOut_({ ok: false, error: String(err) });
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function _parseRating_(raw) {
@@ -1656,7 +1795,8 @@ function _backfillChunk_(sheet, startRow, lastRow, lastCol, cols, apiKey, deadli
     // reparto, tagline, backdrop, imdb_id): si falta, reprocesamos la fila
     // aunque el resto (país/duración/sinopsis) ya estuviera completo.
     var yaCompleto = r[cols.country] && r[cols.runtime] && r[cols.overview] && r[cols.imdbId];
-    if (r[cols.id] && (force || !yaCompleto)) pendientes.push(k);
+    // Las temporadas (id "tv…s…") no son películas: /movie/ no las conoce.
+    if (_isMovieTmdbId_(r[cols.id]) && (force || !yaCompleto)) pendientes.push(k);
   }
   var saltadas = values.length - pendientes.length;
   var debug = [];
@@ -2018,7 +2158,7 @@ function _auditarChunk_(sheet, auditSheet, startRow, lastRow, lastCol, cols, api
 
   var pendientes = [];
   for (var k = 0; k < values.length; k++) {
-    if (values[k][cols.id]) pendientes.push(k);
+    if (_isMovieTmdbId_(values[k][cols.id])) pendientes.push(k);
   }
 
   var hallazgos = [];
@@ -3038,6 +3178,7 @@ function handlePull() {
       { col: header.indexOf('collection'), key: 'collection' },
       { col: header.indexOf('backdrop_path'), key: 'backdrop' },
       { col: header.indexOf('imdb_id'), key: 'imdbId' },
+      { col: header.indexOf('type'), key: 'type' },
     ];
     // Campos numéricos: null si no hay columna o celda vacía, en vez de ''.
     var numFields = [

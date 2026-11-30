@@ -26,7 +26,30 @@ import {
   flushAllPending,
   bulkPushToSheet,
   postJson,
+  isSeason,
 } from "../shared-engine.js";
+
+// Qué se ve en toda la app: solo películas, solo temporadas de series, o
+// todo junto. Arranca en películas para que las ~470 temporadas sin puntuar
+// no inunden la Watchlist; se recuerda por navegador.
+const MEDIA_KEY = "cine-elo-media";
+const MEDIA_OPTIONS = [
+  { value: "movies", label: "🎞️ Películas" },
+  { value: "series", label: "📺 Series" },
+  { value: "all", label: "Todo" },
+];
+function readMediaFilter() {
+  try {
+    const v = localStorage.getItem(MEDIA_KEY);
+    return MEDIA_OPTIONS.some((o) => o.value === v) ? v : "movies";
+  } catch (e) {
+    return "movies";
+  }
+}
+function matchesMedia(m, media) {
+  if (media === "all") return true;
+  return media === "series" ? isSeason(m) : !isSeason(m);
+}
 
 const STORAGE_KEY = "cine-elo-movies";
 const SYNC_URL_KEY = "cine-elo-sync-url";
@@ -374,7 +397,17 @@ function persistMoviesNow(list) {
 function CineEloApp({ mode = "vistas", onModeChange }) {
   const isWL = mode === "watchlist";
   const modeInfo = MODES[mode] || MODES.vistas;
-  const inMode = useCallback((m) => isWatchlistMovie(m) === isWL, [isWL]);
+  const [media, setMediaState] = useState(readMediaFilter);
+  const setMedia = useCallback((v) => {
+    setMediaState(v);
+    try {
+      localStorage.setItem(MEDIA_KEY, v);
+    } catch (e) {}
+  }, []);
+  const inMode = useCallback(
+    (m) => isWatchlistMovie(m) === isWL && matchesMedia(m, media),
+    [isWL, media]
+  );
   // Preferencias por modo (tamaño de duelo, modo rápido, contador...): las
   // de watchlist usan las mismas claves que ya usaba watchlist.html
   // ("cine-elo-watchlist-..."), así no se pierden con la migración.
@@ -1419,8 +1452,8 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
   // amontonan al final de "ranking" y arruinan "Peores N" si se usa esa
   // lista completa para calcular el rango.
   const ratedRanking = useMemo(
-    () => ranking.filter((m) => !isWatchlistMovie(m)),
-    [ranking]
+    () => ranking.filter((m) => !isWatchlistMovie(m) && matchesMedia(m, media)),
+    [ranking, media]
   );
 
   // Lo que se ve y se duelea en el modo actual: las vistas en Cine Elo, las
@@ -2862,6 +2895,18 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
             >
               🍿 Watchlist
             </button>
+          </div>
+          <div className="mode-switch media-switch" role="tablist" aria-label="Películas o series">
+            {MEDIA_OPTIONS.map((o) => (
+              <button
+                key={o.value}
+                type="button"
+                className={"mode-btn" + (media === o.value ? " active" : "")}
+                onClick={() => setMedia(o.value)}
+              >
+                {o.label}
+              </button>
+            ))}
           </div>
           {/* Todo es automático (cada duelo se sube al toque, lo pendiente se
               reintenta solo cada 20s, y la Sheet se relee al volver a la
@@ -4377,6 +4422,11 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                 onDone={() => refreshFromSheet({ force: true })}
               />
             )}
+            {isWL && (
+              <SeriesImport
+                onDone={() => refreshFromSheet({ force: true })}
+              />
+            )}
 
             <input
               className="add-input"
@@ -4781,6 +4831,107 @@ function LetterboxdImport({ onDone }) {
             disabled={importing || !pending || !pending.items.length}
           >
             {importing ? "Importando…" : "Importar"}
+          </button>
+          {progress && (
+            <div className="import-progress">
+              <div className="import-progress-bar">
+                <div className="import-progress-fill" style={{ width: `${progress.pct}%` }} />
+              </div>
+              <p className="sync-hint" style={{ textAlign: "center" }}>{progress.text}</p>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Importar series (una fila por temporada) ──
+// Acepta un CSV con columna `tmdb_tv_id` (como series_serializd.csv) o ids
+// de series de TMDB escritos a mano. El backend (addSeasons) busca cada
+// serie en TMDB y agrega sus temporadas sin puntuar; las que ya están se
+// saltean, así que se puede repetir sin duplicar.
+const SERIES_CHUNK = 4;
+
+function SeriesImport({ onDone }) {
+  const [open, setOpen] = useState(false);
+  const [ids, setIds] = useState([]);
+  const [manual, setManual] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState(null);
+
+  const onFile = (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const rows = parseCsv(String(reader.result || ""));
+      const header = (rows[0] || []).map((h) => h.trim().toLowerCase());
+      const idx = header.indexOf("tmdb_tv_id");
+      if (idx === -1) {
+        setProgress({ pct: 0, text: 'No encuentro la columna "tmdb_tv_id" en el CSV.' });
+        return;
+      }
+      const found = [...new Set(rows.slice(1).map((r) => (r[idx] || "").trim()).filter((v) => /^\d+$/.test(v)))];
+      setIds(found);
+      setProgress({ pct: 0, text: `${found.length} series en el CSV.` });
+    };
+    reader.readAsText(file);
+  };
+
+  const run = async () => {
+    const manualIds = manual.split(/[\s,;]+/).filter((v) => /^\d+$/.test(v));
+    const all = [...new Set([...ids, ...manualIds])];
+    if (!all.length || busy) return;
+    setBusy(true);
+    let created = 0;
+    const errors = [];
+    for (let i = 0; i < all.length; i += SERIES_CHUNK) {
+      const chunk = all.slice(i, i + SERIES_CHUNK);
+      setProgress({ pct: Math.round((i / all.length) * 100), text: `Buscando temporadas en TMDB ${i}/${all.length}…` });
+      try {
+        const res = await postJson({ type: "addSeasons", items: chunk.map((showId) => ({ showId })) }, false, 120000, 1);
+        if (!res || !res.ok) throw new Error((res && res.error) || "error desconocido");
+        created += (res.created || []).length;
+        errors.push(...(res.errors || []));
+      } catch (err) {
+        errors.push(`${chunk.join(", ")}: ${err.message}`);
+      }
+    }
+    setProgress({
+      pct: 100,
+      text: `Listo — ${created} temporadas agregadas` + (errors.length ? `; ${errors.length} con error: ${errors.slice(0, 5).join(" · ")}` : "") + ".",
+    });
+    setBusy(false);
+    setIds([]);
+    setManual("");
+    if (onDone) onDone();
+  };
+
+  return (
+    <div className="sync-panel" style={{ marginTop: 0, marginBottom: "16px" }}>
+      <button type="button" className="filters-toggle" onClick={() => setOpen((v) => !v)}>
+        📺 Importar series {open ? "▲" : "▼"}
+      </button>
+      {open && (
+        <div style={{ marginTop: "12px" }}>
+          <p className="sync-hint" style={{ marginTop: 0 }}>
+            Subí un CSV con la columna <code>tmdb_tv_id</code> o escribí ids de series de TMDB. Cada
+            temporada entra como un ítem aparte, sin nota: aparece en Watchlist con el filtro 📺 Series y
+            sale de ahí cuando la marcás vista con tu nota.
+          </p>
+          <input type="file" accept=".csv,text/csv" onChange={onFile} disabled={busy} />
+          <input
+            type="text"
+            className="add-input"
+            placeholder="Ids de TMDB, ej. 1396, 60059"
+            value={manual}
+            onChange={(e) => setManual(e.target.value)}
+            disabled={busy}
+            style={{ marginTop: "8px" }}
+          />
+          <button className="btn-gold" onClick={run} disabled={busy || (!ids.length && !manual.trim())}>
+            {busy ? "Importando…" : "Importar"}
           </button>
           {progress && (
             <div className="import-progress">
@@ -6729,6 +6880,10 @@ function StyleSheet() {
       .mode-btn.active {
         background: #F2C14E;
         color: #14151A;
+      }
+      .media-switch {
+        margin-left: 8px;
+        flex-wrap: wrap;
       }
       .status-line {
         display: flex;
