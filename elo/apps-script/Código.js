@@ -3731,3 +3731,20 @@ function _formatearRelations_(sheet) {
   sheet.autoResizeColumn(_headerIndex_(header, 'source_movie'));
   sheet.autoResizeColumn(typeCol);
 }
+// Para correr la importación de Serializd desde el editor de Apps Script
+// (botón Ejecutar), sin pasar por la app: avanza de a SERIALIZD_CHUNK hasta
+// terminar o hasta ~5 minutos (si corta por tiempo, se ejecuta de nuevo y
+// sigue donde quedó).
+function runSerializdImport() {
+  var start = Date.now();
+  var created = 0;
+  while (Date.now() - start < 5 * 60 * 1000) {
+    var res = JSON.parse(handleImportSerializd().getContent());
+    if (!res.ok) { Logger.log('Error: ' + res.error); return; }
+    created += (res.created || []).length;
+    Logger.log(res.offset + '/' + res.total + ' series · ' + created + ' temporadas nuevas' +
+      ((res.errors || []).length ? ' · errores: ' + res.errors.join(' | ') : ''));
+    if (res.done) { Logger.log('Listo.'); return; }
+  }
+  Logger.log('Cortó por tiempo: ejecutalo otra vez para seguir.');
+}
