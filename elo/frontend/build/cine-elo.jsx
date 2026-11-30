@@ -33,6 +33,7 @@ import {
 // todo junto. Arranca en películas para que las ~470 temporadas sin puntuar
 // no inunden la Watchlist; se recuerda por navegador.
 const MEDIA_KEY = "cine-elo-media";
+const SERIALIZD_DONE_KEY = "cine-elo-serializd-done";
 const MEDIA_OPTIONS = [
   { value: "movies", label: "🎞️ Películas" },
   { value: "series", label: "📺 Series" },
@@ -1136,6 +1137,47 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
       document.removeEventListener("visibilitychange", lightRefresh);
     };
   }, []);
+
+  // Importación única de las series de Serializd (importSerializd en
+  // Código.js): corre sola al abrir la app, de a 4 series por llamada, y
+  // el backend recuerda hasta dónde llegó — si se corta, sigue la próxima
+  // vez. Las temporadas entran a la Watchlist sin nota.
+  useEffect(() => {
+    let flag = "";
+    try {
+      flag = localStorage.getItem(SERIALIZD_DONE_KEY) || "";
+    } catch (e) {}
+    if (flag) return undefined;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      let created = 0;
+      for (let i = 0; i < 60 && !cancelled; i++) {
+        let res;
+        try {
+          res = await postJson({ type: "importSerializd" }, false, 180000, 1);
+        } catch (e) {
+          return; // sin conexión o sin clave: se reintenta al próximo arranque
+        }
+        if (!res || !res.ok) return;
+        created += (res.created || []).length;
+        if (res.done) {
+          try {
+            localStorage.setItem(SERIALIZD_DONE_KEY, "1");
+          } catch (e) {}
+          if (created) {
+            showToast(`Series de Serializd importadas: ${created} temporadas en Watchlist → 📺 Series.`, { timeoutMs: 10000 });
+            refreshFromSheetRef.current({ force: true });
+          }
+          return;
+        }
+        showToast(`Importando tus series de Serializd… ${res.offset}/${res.total}`, { timeoutMs: 60000 });
+      }
+    }, 5000);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [showToast]);
 
   // load
   useEffect(() => {
