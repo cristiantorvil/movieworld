@@ -1233,7 +1233,7 @@ function doGet(e) {
     return handlePullHistory();
   }
   if (e && e.parameter && e.parameter.action === 'tmdbSearch') {
-    return handleTmdbSearch(e.parameter.query || '');
+    return handleTmdbSearch(e.parameter.query || '', e.parameter.kind || '');
   }
   if (e && e.parameter && e.parameter.action === 'tmdbSearchWide') {
     return handleTmdbSearchWide(e.parameter.query || '', e.parameter.year || '');
@@ -2281,7 +2281,8 @@ function getTmdbApiKey_() {
   return PropertiesService.getScriptProperties().getProperty('TMDB_API_KEY');
 }
 
-function handleTmdbSearch(query) {
+// kind = 'tv' busca series (para agregar temporadas desde el form).
+function handleTmdbSearch(query, kind) {
   try {
     var apiKey = getTmdbApiKey_();
     if (!apiKey) {
@@ -2294,16 +2295,18 @@ function handleTmdbSearch(query) {
         JSON.stringify({ ok: true, results: [] })
       ).setMimeType(ContentService.MimeType.JSON);
     }
-    var url = 'https://api.themoviedb.org/3/search/movie?api_key=' +
+    var tv = kind === 'tv';
+    var url = 'https://api.themoviedb.org/3/search/' + (tv ? 'tv' : 'movie') + '?api_key=' +
       encodeURIComponent(apiKey) + '&query=' + encodeURIComponent(query) +
       '&language=en-US&include_adult=false';
     var resp = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
     var json = JSON.parse(resp.getContentText());
     var results = (json.results || []).slice(0, 6).map(function (m) {
+      var date = tv ? m.first_air_date : m.release_date;
       return {
         tmdbId: m.id,
-        title: m.title,
-        year: m.release_date ? m.release_date.substring(0, 4) : '',
+        title: tv ? m.name : m.title,
+        year: date ? date.substring(0, 4) : '',
         poster: m.poster_path || '',
       };
     });

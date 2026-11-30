@@ -2152,12 +2152,65 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
   // uno — una peli sin rating no aparece en este modo.
   const [newRating, setNewRating] = useState("");
   const [tmdbLookupBusy, setTmdbLookupBusy] = useState(false);
+  // Con el filtro 📺 Series el form busca series en TMDB y agrega todas sus
+  // temporadas (addSeasons), sin nota: se puntúan una por una desde la
+  // Watchlist.
+  const addingSeries = media === "series";
+
+  const addSeries = async (title) => {
+    if (!syncUrl) {
+      setError("Para agregar series hace falta la conexión con la Sheet.");
+      return;
+    }
+    setTmdbLookupBusy(true);
+    try {
+      let showId = newTmdbId.trim();
+      let showName = title;
+      if (!showId) {
+        const res = await fetch(`${syncUrl}?action=tmdbSearch&kind=tv&query=${encodeURIComponent(title)}`);
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.msg || data.error || "TMDB no respondió");
+        const hit = (data.results || [])[0];
+        if (!hit) {
+          setError(`No encontré "${title}" en las series de TMDB. Probá con el título original o con el ID.`);
+          return;
+        }
+        showId = String(hit.tmdbId);
+        showName = hit.title + (hit.year ? ` (${hit.year})` : "");
+      }
+      if (!/^\d+$/.test(showId)) {
+        setError("El ID de una serie de TMDB es un número (ej. 1396).");
+        return;
+      }
+      const res = await postJson({ type: "addSeasons", items: [{ showId }] }, false, 120000, 1);
+      if (!res || !res.ok) throw new Error((res && (res.msg || res.error)) || "error desconocido");
+      const created = res.created || [];
+      const errs = res.errors || [];
+      if (!created.length) {
+        setError(errs.length ? `No se pudo agregar: ${errs.join(" · ")}` : `${showName || "Esa serie"} ya está completa en tu lista.`);
+        return;
+      }
+      setNewTitle("");
+      setNewTmdbId("");
+      setNewRating("");
+      showToast(
+        `${showName || "Serie"}: ${created.length} temporada${created.length === 1 ? "" : "s"} agregada${created.length === 1 ? "" : "s"}. Están en Watchlist → 📺 Series para ponerles nota.`,
+        { timeoutMs: 8000 }
+      );
+      refreshFromSheet({ force: true });
+    } catch (err) {
+      setError(`No se pudo agregar la serie: ${err.message}`);
+    } finally {
+      setTmdbLookupBusy(false);
+    }
+  };
 
   const addMovie = async (e) => {
     e.preventDefault();
     const title = newTitle.trim();
-    if (!title) return;
+    if (!title && !(addingSeries && newTmdbId.trim())) return;
     setError("");
+    if (addingSeries) return addSeries(title);
     const rating = newRating === "" ? 0 : Number(newRating);
     if (!isWL && !rating) {
       setError("Elegí tu rating (si todavía no la viste, agregala desde la Watchlist).");
@@ -4383,7 +4436,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                 <input
                   className="add-input"
                   type="text"
-                  placeholder="Título de la película"
+                  placeholder={addingSeries ? "Título de la serie" : "Título de la película"}
                   value={newTitle}
                   onChange={(e) => setNewTitle(e.target.value)}
                 />
@@ -4391,11 +4444,11 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                   className="add-input add-input-id"
                   type="text"
                   inputMode="numeric"
-                  placeholder="ID de TMDB (opcional)"
+                  placeholder={addingSeries ? "ID de serie TMDB (opcional)" : "ID de TMDB (opcional)"}
                   value={newTmdbId}
                   onChange={(e) => setNewTmdbId(e.target.value)}
                 />
-                <select
+                {!addingSeries && <select
                   className="add-input add-input-rating"
                   value={newRating}
                   onChange={(e) => setNewRating(e.target.value)}
@@ -4405,10 +4458,10 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                   {RATING_EDIT_OPTIONS.map((v) => (
                     <option key={v} value={v}>★ {v}</option>
                   ))}
-                </select>
+                </select>}
               </div>
               <button className="btn-gold" type="submit" disabled={tmdbLookupBusy}>
-                {tmdbLookupBusy ? "Buscando…" : "Agregar"}
+                {tmdbLookupBusy ? "Buscando…" : addingSeries ? "Agregar serie" : "Agregar"}
               </button>
             </form>
             {error && <p className="form-error">{error}</p>}
