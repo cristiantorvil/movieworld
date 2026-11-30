@@ -302,6 +302,7 @@ export const MODES = {
 // Último pull exitoso de la Sheet (compartido entre modos): cambiar de modo
 // remonta la app, y sin esto cada cambio volvía a bajar el catálogo entero.
 let lastPullAt = 0;
+let lastMetaPullAt = 0;
 
 // Cuándo se tocó por última vez, en ESTE navegador, el elo/duelos/rating de
 // cada peli (por movieKey). El pull completo tarda 15-30s: si mientras tanto
@@ -1102,7 +1103,17 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
           const b = before.get(movieKey(m));
           if (!b || b.elo !== m.elo || b.comparisons !== m.comparisons || b.rating !== m.rating) changedCount++;
         });
-        if (o.light && outcome.newCount > 0) refreshFromSheetRef.current({ force: true });
+        // Filas que llegaron por un pull liviano no traen metadata (póster,
+        // tipo…): si quedó alguna temporada sin póster, pull completo — a lo
+        // sumo uno cada 10 min, por si alguna de verdad no tiene póster.
+        const missingMeta = outcome.merged.some((m) => isSeason(m) && !m.poster);
+        if (
+          o.light &&
+          (outcome.newCount > 0 || (missingMeta && Date.now() - lastMetaPullAt > 10 * 60000))
+        ) {
+          lastMetaPullAt = Date.now();
+          refreshFromSheetRef.current({ force: true });
+        }
       }
       return {
         ok: !skipped,
