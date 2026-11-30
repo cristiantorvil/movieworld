@@ -26,12 +26,11 @@ import {
   flushAllPending,
   bulkPushToSheet,
   postJson,
-  isSeason,
+  isSeries,
 } from "../shared-engine.js";
 
-// Qué se ve en toda la app: solo películas, solo temporadas de series, o
-// todo junto. Arranca en películas para que las ~470 temporadas sin puntuar
-// no inunden la Watchlist; se recuerda por navegador.
+// Qué se ve en toda la app: solo películas, solo series, o todo junto.
+// Arranca en películas; se recuerda por navegador.
 const MEDIA_KEY = "cine-elo-media";
 const SERIALIZD_DONE_KEY = "cine-elo-serializd-done";
 const MEDIA_OPTIONS = [
@@ -59,7 +58,7 @@ function readAutoPlacement() {
 }
 function matchesMedia(m, media) {
   if (media === "all") return true;
-  return media === "series" ? isSeason(m) : !isSeason(m);
+  return media === "series" ? isSeries(m) : !isSeries(m);
 }
 
 const STORAGE_KEY = "cine-elo-movies";
@@ -1123,9 +1122,9 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
           if (!b || b.elo !== m.elo || b.comparisons !== m.comparisons || b.rating !== m.rating) changedCount++;
         });
         // Filas que llegaron por un pull liviano no traen metadata (póster,
-        // tipo…): si quedó alguna temporada sin póster, pull completo — a lo
+        // tipo…): si quedó alguna serie sin póster, pull completo — a lo
         // sumo uno cada 10 min, por si alguna de verdad no tiene póster.
-        const missingMeta = outcome.merged.some((m) => isSeason(m) && !m.poster);
+        const missingMeta = outcome.merged.some((m) => isSeries(m) && !m.poster);
         if (
           o.light &&
           (outcome.newCount > 0 || (missingMeta && Date.now() - lastMetaPullAt > 10 * 60000))
@@ -1171,7 +1170,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
   // Importación única de las series de Serializd (importSerializd en
   // Código.js): corre sola al abrir la app, de a 4 series por llamada, y
   // el backend recuerda hasta dónde llegó — si se corta, sigue la próxima
-  // vez. Las temporadas entran a la Watchlist sin nota.
+  // vez. Las series entran a la Watchlist sin nota.
   useEffect(() => {
     let flag = "";
     try {
@@ -1195,7 +1194,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
             localStorage.setItem(SERIALIZD_DONE_KEY, "1");
           } catch (e) {}
           if (created) {
-            showToast(`Series de Serializd importadas: ${created} temporadas en Watchlist → 📺 Series.`, { timeoutMs: 10000 });
+            showToast(`Series de Serializd importadas: ${created} en Watchlist → 📺 Series.`, { timeoutMs: 10000 });
             refreshFromSheetRef.current({ force: true });
           }
           return;
@@ -2224,9 +2223,8 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
   // uno — una peli sin rating no aparece en este modo.
   const [newRating, setNewRating] = useState("");
   const [tmdbLookupBusy, setTmdbLookupBusy] = useState(false);
-  // Con el filtro 📺 Series el form busca series en TMDB y agrega todas sus
-  // temporadas (addSeasons), sin nota: se puntúan una por una desde la
-  // Watchlist.
+  // Con el filtro 📺 Series el form busca series en TMDB y agrega la serie
+  // (addShows), sin nota: se puntúa desde la Watchlist.
   const addingSeries = media === "series";
 
   const addSeries = async (title) => {
@@ -2254,7 +2252,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
         setError("El ID de una serie de TMDB es un número (ej. 1396).");
         return;
       }
-      const res = await postJson({ type: "addSeasons", items: [{ showId }] }, false, 120000, 1);
+      const res = await postJson({ type: "addShows", items: [{ showId }] }, false, 120000, 1);
       if (!res || !res.ok) throw new Error((res && (res.msg || res.error)) || "error desconocido");
       const created = res.created || [];
       const errs = res.errors || [];
@@ -2266,7 +2264,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
       setNewTmdbId("");
       setNewRating("");
       showToast(
-        `${showName || "Serie"}: ${created.length} temporada${created.length === 1 ? "" : "s"} agregada${created.length === 1 ? "" : "s"}. Están en Watchlist → 📺 Series para ponerles nota.`,
+        `${created[0] || showName || "Serie"} agregada. Está en Watchlist → 📺 Series para ponerle nota.`,
         { timeoutMs: 8000 }
       );
       refreshFromSheet({ force: true });
@@ -4984,10 +4982,10 @@ function LetterboxdImport({ onDone }) {
   );
 }
 
-// ── Importar series (una fila por temporada) ──
+// ── Importar series (una fila por serie) ──
 // Acepta un CSV con columna `tmdb_tv_id` (como series_serializd.csv) o ids
-// de series de TMDB escritos a mano. El backend (addSeasons) busca cada
-// serie en TMDB y agrega sus temporadas sin puntuar; las que ya están se
+// de series de TMDB escritos a mano. El backend (addShows) busca cada
+// serie en TMDB y la agrega sin puntuar; las que ya están se
 // saltean, así que se puede repetir sin duplicar.
 const SERIES_CHUNK = 4;
 
@@ -5026,9 +5024,9 @@ function SeriesImport({ onDone }) {
     const errors = [];
     for (let i = 0; i < all.length; i += SERIES_CHUNK) {
       const chunk = all.slice(i, i + SERIES_CHUNK);
-      setProgress({ pct: Math.round((i / all.length) * 100), text: `Buscando temporadas en TMDB ${i}/${all.length}…` });
+      setProgress({ pct: Math.round((i / all.length) * 100), text: `Buscando series en TMDB ${i}/${all.length}…` });
       try {
-        const res = await postJson({ type: "addSeasons", items: chunk.map((showId) => ({ showId })) }, false, 120000, 1);
+        const res = await postJson({ type: "addShows", items: chunk.map((showId) => ({ showId })) }, false, 120000, 1);
         if (!res || !res.ok) throw new Error((res && res.error) || "error desconocido");
         created += (res.created || []).length;
         errors.push(...(res.errors || []));
@@ -5038,7 +5036,7 @@ function SeriesImport({ onDone }) {
     }
     setProgress({
       pct: 100,
-      text: `Listo — ${created} temporadas agregadas` + (errors.length ? `; ${errors.length} con error: ${errors.slice(0, 5).join(" · ")}` : "") + ".",
+      text: `Listo — ${created} series agregadas` + (errors.length ? `; ${errors.length} con error: ${errors.slice(0, 5).join(" · ")}` : "") + ".",
     });
     setBusy(false);
     setIds([]);
@@ -5055,8 +5053,8 @@ function SeriesImport({ onDone }) {
         <div style={{ marginTop: "12px" }}>
           <p className="sync-hint" style={{ marginTop: 0 }}>
             Subí un CSV con la columna <code>tmdb_tv_id</code> o escribí ids de series de TMDB. Cada
-            temporada entra como un ítem aparte, sin nota: aparece en Watchlist con el filtro 📺 Series y
-            sale de ahí cuando la marcás vista con tu nota.
+            serie entra sin nota: aparece en Watchlist con el filtro 📺 Series y sale de ahí cuando la
+            marcás vista con tu nota.
           </p>
           <input type="file" accept=".csv,text/csv" onChange={onFile} disabled={busy} />
           <input

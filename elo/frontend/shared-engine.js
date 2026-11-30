@@ -216,15 +216,16 @@ export const META_FIELDS = [
   { key: "tagline" },
   { key: "backdrop" },
   { key: "imdbId" },
-  // Series: "season" en las temporadas ('' en películas). Su `director` es
-  // el creador del show (ver handleAddSeasons).
+  // Series: "series" ('' en películas). Su `director` es el creador del
+  // show (ver _showFields_ en Código.js).
   { key: "type" },
 ];
 
-// Temporada de serie (id "tv<serie>s<n>" en la Sheet) vs. película.
-export function isSeason(m) {
+// Serie (id "tv<serie>" en la Sheet; "tv<serie>s<n>" eran las temporadas
+// de antes) vs. película.
+export function isSeries(m) {
   // Por id también: el pull liviano trae filas nuevas sin `type`.
-  return !!m && (m.type === "season" || /^tv\d+s\d+$/.test(String(m.tmdbId || "")));
+  return !!m && (m.type === "series" || m.type === "season" || /^tv\d+(s\d+)?$/.test(String(m.tmdbId || "")));
 }
 
 
