@@ -103,6 +103,18 @@ function doPost(e) {
       return handleReplaceMovieDirectors(data.items || []);
     }
 
+    if (data && data.type === 'checkRelations') {
+      return handleCheckRelations(data.items || []);
+    }
+
+    if (data && data.type === 'addRelations') {
+      return handleAddRelations(data.items || []);
+    }
+
+    if (data && data.type === 'deleteRelations') {
+      return handleDeleteRelations(data.items || []);
+    }
+
     if (data && data.type === 'setRelationDirectors') {
       return handleSetRelationDirectors(data.items || []);
     }
@@ -1298,6 +1310,12 @@ function doGet(e) {
       e.parameter.title || '',
       e.parameter.year || ''
     );
+  }
+  if (e && e.parameter && e.parameter.action === 'relationsMeta') {
+    return handleRelationsMeta();
+  }
+  if (e && e.parameter && e.parameter.action === 'directorRelations') {
+    return handleDirectorRelations(e.parameter.director || '');
   }
   if (e && e.parameter && e.parameter.action === 'searchMovies') {
     return handleSearchMovies(e.parameter.query || '');

@@ -4,7 +4,7 @@ Proyecto unificado de dos apps que antes vivían separadas (ELO y GRAFO), con un
 
 ## Estructura
 
-- `index.html` — portada, enlaza a las dos apps, a `elo/add.html` y a `elo/edit.html`.
+- `index.html` — portada, enlaza a las dos apps, a `elo/add.html`, a `elo/edit.html` y a `elo/relations.html` (carga de influencias entre directores).
 - `elo/` — **Cine Elo**: app de ranking por comparación (React, standalone), con dos modos sobre el mismo catálogo: **Vistas** (`elo/index.html`, pelis con rating) y **Watchlist** (`elo/index.html?modo=watchlist`, pelis sin ver; `elo/watchlist.html` redirige ahí). Los dos modos son la misma app: mismas pantallas (Comparar, Ranking, Torneo, Resumen, Mis pelis), mismo catálogo local, misma sincronización con la Sheet y la misma cola durable de guardados — el modo solo decide qué subconjunto se muestra. `apps-script/` tiene el backend (Google Apps Script, manejado con `clasp`); `frontend/` tiene el código fuente `.jsx` y `shared-engine.js` (Elo, merge con la Sheet y cola de guardados, compartido también con add/edit). `add.html` es una página aparte (sin build, vanilla JS) para agregar una película rápido sin abrir toda la app; `edit.html` es su equivalente para corregir una peli ya cargada (rating, poster, TMDB, director, u otro campo suelto).
 - `grafo/` — **Directors Graph**: grafo de influencias entre directores (notebook `grafo.ipynb` + PyVis). `lib/` son librerías JS de terceros (vis.js, tom-select); `posters/`/`profiles/` son imágenes cacheadas localmente.
 
@@ -42,6 +42,19 @@ Dos formas, ambas pegan directo a la misma Sheet vía el webhook de Apps Script:
 ## Cómo corregir una película ya cargada
 
 Desde `elo/edit.html` (enlazada en la portada) — buscá por título (sin cargar el catálogo completo, usa el action `searchMovies` del backend) y editá rating dorado, poster, director o cualquier otra columna suelta vía `setField`. Si el match de TMDB está mal (título equivocado, poster que no corresponde), poné el ID correcto de TMDB y usá "Resync": trae de nuevo director/género/poster/país/etc. desde ese ID (`fixTmdbMatch`), igual que se usó para corregir varios matches mal hechos durante la auditoría inicial.
+
+## Cómo cargar influencias entre directores
+
+Desde `elo/relations.html` (enlazada en la portada como "Influencias"), sin abrir la Sheet:
+
+1. Abrí un director (o entrá con `relations.html?director=<nombre>`). Se ven sus relaciones ya cargadas (como influido y como influencia, con botón para borrar) y su consolidado (`DIRECTORS.detail`), que se puede editar y guardar ahí mismo.
+2. "Copiar prompt para Claude" arma un mensaje con el consolidado, la tabla de `TYPES` y lo ya cargado, y le pide a Claude que devuelva las influencias en este formato, una por línea:
+   `target_director | target_movie | source_director | source_movie | tipo`
+   (con 4 campos se asume el director abierto como `target_director`; el tipo puede ser el número; `Título (AAAA)` desempata remakes).
+3. Pegá la respuesta en "Pegar desde Claude" → "Revisar". Cada fila se revisa contra la Sheet (action `checkRelations`): ✔ todo resuelto, ⚠ película repetida (elegís cuál), película fuera de `MOVIES` o director fuera de `DIRECTORS` (botón para agregarlo), ✖ tipo desconocido o relación ya cargada. Solo las ✔ quedan marcadas por defecto; también se puede agregar una fila a mano.
+4. "Guardar marcadas" (action `addRelations`) agrega las filas al final de `RELATIONS` con `target_movie_id`/`source_movie_id` ya resueltos y copia fórmulas, formato y validación de la última fila con fórmulas. Una relación ya cargada se salta, así que reintentar un guardado no duplica.
+
+El backend de esto está en `elo/apps-script/RelationsApi.js` (`relationsMeta`, `directorRelations`, `checkRelations`, `addRelations`, `deleteRelations`). El grafo se sigue regenerando a mano (ver abajo).
 
 ## Cómo actualizar el grafo de directores
 
