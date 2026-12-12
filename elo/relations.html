@@ -1,0 +1,784 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Influencias — MovieWorld</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%95%B8%EF%B8%8F%3C/text%3E%3C/svg%3E" />
+<style>
+  :root {
+    --bg: #101116;
+    --card: #181a21;
+    --card-border: #2a2d38;
+    --text: #EDEAE3;
+    --muted: #8A8D98;
+    --gold: #F2C14E;
+    --gold-text: #14151A;
+    --ok: #40C057;
+    --warn: #FFD43B;
+    --err: #F03E3E;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+  body {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 24px 16px 80px;
+  }
+  .wrap { width: 100%; max-width: 760px; }
+  a.back { color: var(--muted); text-decoration: none; font-size: 13px; }
+  a.back:hover { color: var(--gold); }
+  header { text-align: center; margin: 20px 0 24px; }
+  header h1 { font-size: clamp(24px, 6vw, 32px); margin: 0 0 6px; }
+  header p { margin: 0; color: var(--muted); font-size: 14px; }
+  label {
+    display: block;
+    font-size: 11px;
+    color: var(--muted);
+    margin-bottom: 4px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  input[type="text"], select, textarea {
+    width: 100%;
+    background: var(--card);
+    border: 1px solid var(--card-border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    color: var(--text);
+    font-size: 14px;
+    font-family: inherit;
+  }
+  textarea { resize: vertical; line-height: 1.4; }
+  textarea.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: var(--gold); }
+  .section {
+    background: var(--card);
+    border: 1px solid var(--card-border);
+    border-radius: 16px;
+    padding: 18px;
+    margin-bottom: 18px;
+  }
+  .section h2 {
+    font-size: 12px;
+    color: var(--gold);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin: 0 0 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .section h2 .count { color: var(--muted); font-weight: 400; }
+  .hint { font-size: 12px; color: var(--muted); margin: 8px 0 0; line-height: 1.45; }
+  .hint code { color: var(--text); background: #0b0c10; padding: 1px 5px; border-radius: 4px; }
+  .row { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+  .row > .grow { flex: 1; min-width: 180px; }
+  .btn {
+    background: none;
+    border: 1px solid var(--gold);
+    color: var(--gold);
+    font-size: 13px;
+    font-weight: 700;
+    padding: 10px 14px;
+    border-radius: 10px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn.gold { background: var(--gold); color: var(--gold-text); }
+  .btn.ghost { border-color: var(--card-border); color: var(--muted); font-weight: 400; }
+  .btn.small { font-size: 11px; padding: 5px 9px; border-radius: 8px; }
+  .btn:disabled { opacity: 0.45; cursor: default; }
+  .status { font-size: 13px; min-height: 18px; margin-top: 10px; }
+  .status.ok { color: var(--ok); }
+  .status.err { color: var(--err); }
+  .hidden { display: none !important; }
+
+  .dir-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; margin-bottom: 12px; }
+  .dir-head strong { font-size: 18px; }
+  .dir-head span { color: var(--muted); font-size: 13px; }
+  .pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #0b0c10; color: var(--muted); }
+  .pill.err { color: var(--err); }
+
+  .rel-list { display: flex; flex-direction: column; gap: 6px; }
+  .rel-item {
+    display: flex; gap: 10px; align-items: center;
+    background: #13151b; border: 1px solid var(--card-border); border-radius: 10px;
+    padding: 8px 10px; font-size: 13px;
+  }
+  .rel-item .txt { flex: 1; line-height: 1.4; }
+  .rel-item .txt .m { color: var(--muted); }
+  .type-badge { font-size: 10px; padding: 2px 7px; border-radius: 6px; background: #2a2d38; color: var(--text); white-space: nowrap; }
+  details summary { cursor: pointer; color: var(--muted); font-size: 13px; margin: 8px 0; }
+
+  .cand {
+    border: 1px solid var(--card-border); border-radius: 12px; padding: 12px; margin-bottom: 10px;
+    background: #13151b;
+  }
+  .cand.ok { border-left: 4px solid var(--ok); }
+  .cand.warn { border-left: 4px solid var(--warn); }
+  .cand.err { border-left: 4px solid var(--err); }
+  .cand.saved { opacity: 0.55; border-left: 4px solid var(--ok); }
+  .cand-top { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
+  .cand-top input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--gold); }
+  .cand-top .title { flex: 1; font-size: 13px; color: var(--muted); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .grid2 input, .grid2 select { padding: 8px 10px; font-size: 13px; }
+  .msgs { font-size: 12px; margin-top: 8px; line-height: 1.5; }
+  .msgs .e { color: var(--err); }
+  .msgs .w { color: var(--warn); }
+  .msgs .o { color: var(--ok); }
+  .pick { margin-top: 6px; }
+  .pick select { padding: 6px 8px; font-size: 12px; }
+  .sticky-save {
+    position: sticky; bottom: 12px; display: flex; gap: 8px; align-items: center;
+    background: rgba(16,17,22,0.92); border: 1px solid var(--card-border); border-radius: 12px;
+    padding: 10px; backdrop-filter: blur(6px);
+  }
+  .sticky-save .status { margin: 0; flex: 1; }
+  @media (max-width: 520px) { .grid2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <a class="back" href="../index.html">← MovieWorld</a>
+    <header>
+      <h1>🕸️ Influencias</h1>
+      <p>Revisa el consolidado de un director y carga sus influencias en RELATIONS sin abrir la Sheet.</p>
+    </header>
+
+    <div class="section">
+      <h2>Director</h2>
+      <div class="row">
+        <div class="grow">
+          <label for="dirInput">Nombre (tal cual en DIRECTORS)</label>
+          <input type="text" id="dirInput" list="dirList" placeholder="Ej. Aki Kaurismäki" autocomplete="off" />
+          <datalist id="dirList"></datalist>
+        </div>
+        <button class="btn gold" id="loadBtn">Abrir</button>
+      </div>
+      <p class="status" id="dirStatus"></p>
+    </div>
+
+    <div id="dirPanel" class="hidden">
+      <div class="section">
+        <div class="dir-head">
+          <strong id="dirName"></strong>
+          <span id="dirMeta"></span>
+          <span class="pill err hidden" id="dirMissing">no está en DIRECTORS</span>
+          <button class="btn small hidden" id="addDirBtn">➕ Agregar a DIRECTORS</button>
+        </div>
+
+        <h2>Ya cargadas <span class="count" id="asTargetCount"></span></h2>
+        <div class="rel-list" id="asTargetList"></div>
+        <details id="asSourceWrap">
+          <summary>Influyó a otros (<span id="asSourceCount">0</span>)</summary>
+          <div class="rel-list" id="asSourceList"></div>
+        </details>
+      </div>
+
+      <div class="section">
+        <h2>Consolidado <span class="count">(DIRECTORS.detail)</span></h2>
+        <textarea id="detail" rows="9" placeholder="Lo que vas armando con Claude: citas, fuentes, películas…"></textarea>
+        <div class="row" style="margin-top:8px;">
+          <button class="btn" id="saveDetailBtn">Guardar consolidado</button>
+          <button class="btn ghost" id="copyPromptBtn">📋 Copiar prompt para Claude</button>
+        </div>
+        <p class="status" id="detailStatus"></p>
+        <p class="hint">
+          "Copiar prompt" arma un mensaje con el consolidado, los tipos y lo que ya está cargado, y le pide a Claude
+          que devuelva las influencias en el formato de abajo. Lo pegas en el chat y la respuesta la pegas acá.
+        </p>
+      </div>
+
+      <div class="section">
+        <h2>Pegar desde Claude</h2>
+        <textarea id="paste" class="mono" rows="7" placeholder="target_director | target_movie | source_director | source_movie | tipo"></textarea>
+        <div class="row" style="margin-top:8px;">
+          <button class="btn gold" id="parseBtn">Revisar</button>
+          <button class="btn ghost" id="addManualBtn">+ Agregar una a mano</button>
+        </div>
+        <p class="hint">
+          Una influencia por línea: <code>target_director | target_movie | source_director | source_movie | tipo</code>.
+          Si una línea trae 4 campos, se asume que <em>target_director</em> es el director abierto.
+          El tipo puede ser el número (<code>3</code>) o el nombre. Si un título se repite, agrega el año: <code>Suspiria (1977)</code>.
+          Se pueden dejar vacías las películas (ej. <code>4-Formative director</code>).
+        </p>
+      </div>
+
+      <div id="candWrap" class="hidden">
+        <div class="section">
+          <h2>Para cargar <span class="count" id="candCount"></span></h2>
+          <div id="candList"></div>
+          <div class="sticky-save">
+            <button class="btn ghost" id="recheckBtn">Volver a revisar</button>
+            <p class="status" id="saveStatus"></p>
+            <button class="btn gold" id="saveBtn">Guardar marcadas</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <datalist id="movieList"></datalist>
+
+<script type="module">
+import {
+  SYNC_URL,
+  fetchJsonWithRetry,
+  postJson,
+} from "./frontend/shared-engine.js";
+
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var TIMEOUT = 45000;
+
+  var meta = { types: [], directors: [] };
+  var current = null;      // respuesta de directorRelations
+  var cands = [];          // filas a cargar
+  var localMovies = null;  // catálogo de Cine Elo en este navegador (si existe)
+
+  try {
+    var raw = localStorage.getItem("cine-elo-movies");
+    var parsed = raw ? JSON.parse(raw) : null;
+    if (Array.isArray(parsed)) localMovies = parsed;
+  } catch (e) { /* sin catálogo local: solo se pierde el autocompletado de películas */ }
+
+  function getJson(params) {
+    var qs = Object.keys(params).map(function (k) {
+      return k + "=" + encodeURIComponent(params[k]);
+    }).join("&");
+    return fetchJsonWithRetry(SYNC_URL + "?" + qs, {}, 1, TIMEOUT);
+  }
+  function post(payload) {
+    return postJson(payload, false, TIMEOUT, 1);
+  }
+  function setStatus(el, text, cls) {
+    el.textContent = text || "";
+    el.className = "status" + (cls ? " " + cls : "");
+  }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  // ── Meta: tipos y directores ──
+  var metaPromise = getJson({ action: "relationsMeta" }).then(function (d) {
+    if (!d.ok) throw new Error(d.error || "relationsMeta");
+    meta = d;
+    var dl = $("dirList");
+    dl.innerHTML = "";
+    d.directors.forEach(function (n) {
+      var o = document.createElement("option");
+      o.value = n;
+      dl.appendChild(o);
+    });
+    return d;
+  }).catch(function (err) {
+    setStatus($("dirStatus"), "No se pudo leer TYPES/DIRECTORS: " + err.message, "err");
+  });
+
+  function typeLabel(t) {
+    return t || "sin tipo";
+  }
+  function normType(raw) {
+    var s = String(raw == null ? "" : raw).trim().toLowerCase();
+    if (!s) return "";
+    for (var i = 0; i < meta.types.length; i++) {
+      var t = meta.types[i].type, tl = t.toLowerCase();
+      var num = tl.split("-")[0], name = tl.replace(/^\d+\s*-\s*/, "");
+      if (s === tl || s === num || s === name) return t;
+    }
+    var m = s.match(/^(\d+)\b/);
+    if (m) {
+      for (var j = 0; j < meta.types.length; j++) {
+        if (meta.types[j].type.split("-")[0] === m[1]) return meta.types[j].type;
+      }
+    }
+    return String(raw).trim(); // se marca como error al revisar
+  }
+
+  // ── Abrir director ──
+  function loadDirector(name) {
+    name = String(name || "").trim();
+    if (!name) return;
+    $("loadBtn").disabled = true;
+    setStatus($("dirStatus"), "Leyendo RELATIONS…");
+    return getJson({ action: "directorRelations", director: name }).then(function (d) {
+      $("loadBtn").disabled = false;
+      if (!d.ok) { setStatus($("dirStatus"), "Error: " + d.error, "err"); return; }
+      setStatus($("dirStatus"), "");
+      current = d;
+      renderDirector();
+      var url = new URL(location.href);
+      url.searchParams.set("director", d.director);
+      history.replaceState(null, "", url);
+    }).catch(function () {
+      $("loadBtn").disabled = false;
+      setStatus($("dirStatus"), "No se pudo conectar con el backend.", "err");
+    });
+  }
+
+  function relLine(r, side) {
+    var other = side === "target" ? r.source_director : r.target_director;
+    var arrow = esc(r.source_movie || "—") + ' <span class="m">→</span> ' + esc(r.target_movie || "—");
+    return '<span class="txt"><strong>' + esc(other) + "</strong><br>" + arrow + "</span>" +
+      '<span class="type-badge">' + esc(typeLabel(r.type)) + "</span>";
+  }
+
+  function renderRelList(el, list, side) {
+    el.innerHTML = "";
+    if (!list.length) {
+      el.innerHTML = '<p class="hint" style="margin:0;">Ninguna todavía.</p>';
+      return;
+    }
+    list.forEach(function (r) {
+      var div = document.createElement("div");
+      div.className = "rel-item";
+      div.innerHTML = relLine(r, side);
+      var del = document.createElement("button");
+      del.className = "btn small ghost";
+      del.textContent = "🗑";
+      del.title = "Borrar fila " + r.row + " de RELATIONS";
+      del.onclick = function () { deleteRelation(r, del); };
+      div.appendChild(del);
+      el.appendChild(div);
+    });
+  }
+
+  function renderDirector() {
+    $("dirPanel").classList.remove("hidden");
+    $("dirName").textContent = current.director;
+    $("dirMeta").textContent = current.exists
+      ? (current.movement ? current.movement + " · " : "") + "fila " + current.row
+      : "";
+    $("dirMissing").classList.toggle("hidden", current.exists);
+    $("addDirBtn").classList.toggle("hidden", current.exists);
+    $("detail").value = current.detail || "";
+    setStatus($("detailStatus"), "");
+    $("asTargetCount").textContent = "(" + current.asTarget.length + ")";
+    $("asSourceCount").textContent = current.asSource.length;
+    renderRelList($("asTargetList"), current.asTarget, "target");
+    renderRelList($("asSourceList"), current.asSource, "source");
+    fillMovieList();
+  }
+
+  function refreshCurrent() {
+    if (!current) return Promise.resolve();
+    return getJson({ action: "directorRelations", director: current.director }).then(function (d) {
+      if (d.ok) {
+        var detail = $("detail").value;
+        current = d;
+        renderDirector();
+        $("detail").value = detail; // no pisar lo que se esté editando
+      }
+    }).catch(function () {});
+  }
+
+  function deleteRelation(r, btn) {
+    var txt = r.source_director + " (" + (r.source_movie || "—") + ") → " +
+      r.target_director + " (" + (r.target_movie || "—") + ")";
+    if (!confirm("¿Borrar de RELATIONS?\n\n" + txt)) return;
+    btn.disabled = true;
+    post({ type: "deleteRelations", items: [{
+      row: r.row,
+      target_director: r.target_director,
+      source_director: r.source_director,
+      target_movie: r.target_movie,
+      source_movie: r.source_movie,
+    }] }).then(function (d) {
+      var res = d.ok && d.results && d.results[0];
+      if (!res || !res.ok) {
+        btn.disabled = false;
+        alert("No se borró: " + ((res && res.error) || d.error || "error") + ". Recargo la lista.");
+      }
+      return refreshCurrent();
+    }).catch(function () {
+      btn.disabled = false;
+      alert("No se pudo conectar con el backend.");
+    });
+  }
+
+  $("loadBtn").onclick = function () { loadDirector($("dirInput").value); };
+  $("dirInput").addEventListener("keydown", function (e) {
+    if (e.key === "Enter") loadDirector($("dirInput").value);
+  });
+
+  $("addDirBtn").onclick = function () {
+    if (!current) return;
+    var btn = $("addDirBtn");
+    btn.disabled = true;
+    post({ type: "addDirectors", items: [{ director: current.director, changes: { detail: $("detail").value } }] })
+      .then(function (d) {
+        btn.disabled = false;
+        var res = d.ok && d.results && d.results[0];
+        if (!res || !res.ok) { alert("No se agregó: " + ((res && res.error) || d.error)); return; }
+        meta.directors.push(current.director);
+        return refreshCurrent();
+      })
+      .catch(function () { btn.disabled = false; alert("No se pudo conectar con el backend."); });
+  };
+
+  // ── Consolidado ──
+  $("saveDetailBtn").onclick = function () {
+    if (!current) return;
+    if (!current.exists) {
+      setStatus($("detailStatus"), "Primero agrega el director a DIRECTORS (botón de arriba).", "err");
+      return;
+    }
+    var btn = $("saveDetailBtn");
+    btn.disabled = true;
+    setStatus($("detailStatus"), "Guardando…");
+    post({ type: "setDirectorFields", items: [{
+      director: current.director, overwrite: true, changes: { detail: $("detail").value },
+    }] }).then(function (d) {
+      btn.disabled = false;
+      var res = d.ok && d.results && d.results[0];
+      if (!res || !res.ok) { setStatus($("detailStatus"), "Error: " + ((res && res.error) || d.error), "err"); return; }
+      current.detail = $("detail").value;
+      setStatus($("detailStatus"), "Consolidado guardado ✓", "ok");
+    }).catch(function () {
+      btn.disabled = false;
+      setStatus($("detailStatus"), "No se pudo conectar con el backend.", "err");
+    });
+  };
+
+  function buildPrompt() {
+    var name = current.director;
+    var types = meta.types.map(function (t) { return "- " + (t.desc || t.type); }).join("\n");
+    var loaded = current.asTarget.map(function (r) {
+      return r.target_director + " | " + (r.target_movie || "") + " | " + r.source_director + " | " +
+        (r.source_movie || "") + " | " + (r.type || "");
+    }).join("\n") || "(ninguna)";
+    return [
+      "Del consolidado de influencias de " + name + " que está abajo, elige las influencias que tienen respaldo concreto " +
+        "y devuélvemelas SOLO como un bloque de código, una por línea, con este formato exacto (separador \" | \"):",
+      "",
+      "target_director | target_movie | source_director | source_movie | tipo",
+      "",
+      "Reglas:",
+      "- target_director es quien recibe la influencia (normalmente " + name + "); source_director es quien influye.",
+      "- target_movie: la película de " + name + " donde se ve la influencia; vacío si no hay una concreta.",
+      "- source_movie: la película del director que influye; vacío solo si no se nombra ninguna (tipo 4).",
+      "- Títulos como en TMDB/Letterboxd (en inglés si así figuran). Si el título se repite con otra película, agrega el año: \"Suspiria (1977)\".",
+      "- Nombres de directores como en TMDB.",
+      "- tipo: solo el número, según esta tabla:",
+      types,
+      "- Una línea por cada par de películas; si una misma fuente justifica dos tipos, elige el más específico.",
+      "- No repitas las que ya están cargadas:",
+      loaded,
+      "",
+      "Consolidado:",
+      $("detail").value || "(vacío)",
+    ].join("\n");
+  }
+
+  $("copyPromptBtn").onclick = function () {
+    if (!current) return;
+    var text = buildPrompt();
+    var done = function () { setStatus($("detailStatus"), "Prompt copiado ✓ — pégalo en Claude.", "ok"); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text); done(); });
+    } else {
+      fallbackCopy(text);
+      done();
+    }
+  };
+  function fallbackCopy(text) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); } catch (e) {}
+    ta.remove();
+  }
+
+  // ── Autocompletado de películas (catálogo local de Cine Elo) ──
+  function fillMovieList(director) {
+    var dl = $("movieList");
+    dl.innerHTML = "";
+    if (!localMovies) return;
+    var d = String(director || (current && current.director) || "").toLowerCase();
+    if (!d) return;
+    var counts = {};
+    localMovies.forEach(function (m) { var k = String(m.title || "").toLowerCase(); counts[k] = (counts[k] || 0) + 1; });
+    localMovies.forEach(function (m) {
+      if (String(m.director || "").toLowerCase().indexOf(d) === -1) return;
+      var o = document.createElement("option");
+      var t = String(m.title || "");
+      o.value = counts[t.toLowerCase()] > 1 && m.year ? t + " (" + m.year + ")" : t;
+      if (m.year) o.label = String(m.year);
+      dl.appendChild(o);
+    });
+  }
+
+  // ── Candidatas ──
+  function parsePaste(text) {
+    var out = [];
+    String(text || "").split(/\r?\n/).forEach(function (line) {
+      var l = line.trim();
+      if (!l || l.indexOf("```") === 0 || l.charAt(0) === "#") return;
+      l = l.replace(/^[-*•]\s+/, "").replace(/^\d+[.)]\s+/, "");
+      var parts = l.indexOf("|") !== -1 ? l.split("|") : l.split("\t");
+      parts = parts.map(function (p) { return p.trim(); });
+      // tablas markdown: | a | b | ... |
+      if (parts.length && parts[0] === "" && l.charAt(0) === "|") parts.shift();
+      if (parts.length && parts[parts.length - 1] === "" && l.charAt(l.length - 1) === "|") parts.pop();
+      if (parts.length < 4) return;
+      if (/^:?-{2,}:?$/.test(parts[0]) || /target_director|target_movie/i.test(parts.join(" "))) return;
+      if (parts.length === 4) parts.unshift(current ? current.director : "");
+      out.push({
+        target_director: parts[0],
+        target_movie: parts[1],
+        source_director: parts[2],
+        source_movie: parts[3],
+        type: normType(parts[4] || ""),
+      });
+    });
+    return out;
+  }
+
+  function newCand(item) {
+    return {
+      item: Object.assign({ target_director: "", target_movie: "", source_director: "", source_movie: "", type: "" }, item),
+      check: null,
+      checked: false,
+      saved: false,
+    };
+  }
+
+  $("parseBtn").onclick = function () {
+    var items = parsePaste($("paste").value);
+    if (!items.length) {
+      alert("No encontré líneas con el formato target_director | target_movie | source_director | source_movie | tipo.");
+      return;
+    }
+    cands = cands.filter(function (c) { return !c.saved; }).concat(items.map(newCand));
+    renderCands();
+    runCheck();
+  };
+
+  $("addManualBtn").onclick = function () {
+    cands.push(newCand({ target_director: current ? current.director : "" }));
+    renderCands();
+    var last = $("candList").lastElementChild;
+    if (last) {
+      var inp = last.querySelector('input[data-f="source_director"]');
+      if (inp) inp.focus();
+    }
+  };
+
+  function candClass(c) {
+    if (c.saved) return "saved";
+    if (!c.check) return "";
+    if (c.check.errors.length) return "err";
+    if (c.check.warnings.length) return "warn";
+    return "ok";
+  }
+
+  function movieOptLabel(m) {
+    return m.title + " (" + m.year + ") — " + m.director + " · id " + m.id;
+  }
+
+  function renderCands() {
+    var list = $("candList");
+    list.innerHTML = "";
+    $("candWrap").classList.toggle("hidden", !cands.length);
+    var pending = cands.filter(function (c) { return !c.saved; }).length;
+    $("candCount").textContent = "(" + pending + " pendientes" + (cands.length - pending ? ", " + (cands.length - pending) + " guardadas" : "") + ")";
+
+    cands.forEach(function (c, idx) {
+      var div = document.createElement("div");
+      div.className = "cand " + candClass(c);
+      var typeOpts = '<option value="">— tipo —</option>' + meta.types.map(function (t) {
+        return '<option value="' + esc(t.type) + '"' + (t.type === c.item.type ? " selected" : "") + ">" + esc(t.type) + "</option>";
+      }).join("");
+      if (c.item.type && !meta.types.some(function (t) { return t.type === c.item.type; })) {
+        typeOpts += '<option value="' + esc(c.item.type) + '" selected>' + esc(c.item.type) + " (?)</option>";
+      }
+      div.innerHTML =
+        '<div class="cand-top">' +
+          '<input type="checkbox" data-role="chk"' + (c.checked ? " checked" : "") + (c.saved ? " disabled" : "") + " />" +
+          '<span class="title">' + (c.saved ? "Guardada en fila " + esc(c.savedRow) : "#" + (idx + 1)) + "</span>" +
+          (c.saved ? "" : '<button class="btn small ghost" data-role="rm" title="Quitar">✕</button>') +
+        "</div>" +
+        '<div class="grid2">' +
+          '<div><label>Influye (source_director)</label><input type="text" list="dirList" data-f="source_director" value="' + esc(c.item.source_director) + '" /></div>' +
+          '<div><label>Recibe (target_director)</label><input type="text" list="dirList" data-f="target_director" value="' + esc(c.item.target_director) + '" /></div>' +
+          '<div><label>Película de origen</label><input type="text" list="movieList" data-f="source_movie" data-dir="source_director" value="' + esc(c.item.source_movie) + '" /><div class="pick" data-pick="source"></div></div>' +
+          '<div><label>Película donde se ve</label><input type="text" list="movieList" data-f="target_movie" data-dir="target_director" value="' + esc(c.item.target_movie) + '" /><div class="pick" data-pick="target"></div></div>' +
+          '<div style="grid-column:1/-1;"><label>Tipo</label><select data-f="type">' + typeOpts + "</select></div>" +
+        "</div>" +
+        '<div class="msgs"></div>';
+
+      if (c.saved) {
+        Array.prototype.forEach.call(div.querySelectorAll("input,select"), function (el) { el.disabled = true; });
+      }
+
+      // mensajes de la revisión
+      var msgs = div.querySelector(".msgs");
+      if (c.check && !c.saved) {
+        var html = c.check.errors.map(function (e) { return '<div class="e">✖ ' + esc(e) + "</div>"; }).join("") +
+          c.check.warnings.map(function (w) { return '<div class="w">⚠ ' + esc(w) + "</div>"; }).join("");
+        if (!html) html = '<div class="o">✔ todo resuelto</div>';
+        msgs.innerHTML = html;
+        if (!c.check.sourceDirector.exists && c.item.source_director) addDirButton(msgs, c.item.source_director);
+        if (!c.check.targetDirector.exists && c.item.target_director) addDirButton(msgs, c.item.target_director);
+        ["source", "target"].forEach(function (side) {
+          var res = c.check[side];
+          var pick = div.querySelector('[data-pick="' + side + '"]');
+          if (res.state === "ambiguo") {
+            var sel = document.createElement("select");
+            sel.innerHTML = res.candidates.map(function (m) {
+              return '<option value="' + esc(m.id) + '"' + (String(m.id) === String(c.item[side + "_movie_id"] || res.id) ? " selected" : "") + ">" + esc(movieOptLabel(m)) + "</option>";
+            }).join("");
+            sel.onchange = function () { c.item[side + "_movie_id"] = sel.value; c.check = null; runCheck(); };
+            pick.appendChild(sel);
+          } else if (res.state === "ok" && res.candidates[0]) {
+            pick.innerHTML = '<span class="hint">' + esc(res.candidates[0].year + " · id " + res.id) + "</span>";
+          } else if (res.state === "falta") {
+            var a = document.createElement("a");
+            a.href = "add.html";
+            a.target = "_blank";
+            a.className = "hint";
+            a.textContent = "➕ agregarla en Agregar película";
+            pick.appendChild(a);
+          }
+        });
+      } else if (!c.saved) {
+        msgs.innerHTML = '<div class="w">sin revisar</div>';
+      }
+
+      // eventos
+      div.querySelector('[data-role="chk"]').onchange = function (e) { c.checked = e.target.checked; updateSaveBtn(); };
+      var rm = div.querySelector('[data-role="rm"]');
+      if (rm) rm.onclick = function () { cands.splice(idx, 1); renderCands(); };
+      Array.prototype.forEach.call(div.querySelectorAll("[data-f]"), function (el) {
+        var f = el.getAttribute("data-f");
+        if (el.hasAttribute("data-dir")) {
+          el.addEventListener("focus", function () { fillMovieList(c.item[el.getAttribute("data-dir")]); });
+        }
+        el.addEventListener("change", function () {
+          c.item[f] = el.value;
+          if (f === "source_movie" || f === "source_director") delete c.item.source_movie_id;
+          if (f === "target_movie" || f === "target_director") delete c.item.target_movie_id;
+          c.check = null;
+          div.className = "cand";
+          msgs.innerHTML = '<div class="w">sin revisar — toca "Volver a revisar"</div>';
+          updateSaveBtn();
+        });
+      });
+      list.appendChild(div);
+    });
+    updateSaveBtn();
+  }
+
+  function addDirButton(container, name) {
+    var b = document.createElement("button");
+    b.className = "btn small";
+    b.style.marginTop = "6px";
+    b.style.marginRight = "6px";
+    b.textContent = "➕ Agregar " + name + " a DIRECTORS";
+    b.onclick = function () {
+      b.disabled = true;
+      post({ type: "addDirectors", items: [{ director: name }] }).then(function (d) {
+        var res = d.ok && d.results && d.results[0];
+        if (!res || !res.ok) { b.disabled = false; alert("No se agregó: " + ((res && res.error) || d.error)); return; }
+        meta.directors.push(name);
+        runCheck();
+      }).catch(function () { b.disabled = false; alert("No se pudo conectar con el backend."); });
+    };
+    container.appendChild(b);
+  }
+
+  function updateSaveBtn() {
+    var n = cands.filter(function (c) { return c.checked && !c.saved; }).length;
+    var unchecked = cands.some(function (c) { return c.checked && !c.saved && !c.check; });
+    $("saveBtn").disabled = !n || unchecked;
+    $("saveBtn").textContent = n ? "Guardar " + n : "Guardar marcadas";
+  }
+
+  function runCheck() {
+    var pend = cands.filter(function (c) { return !c.saved; });
+    if (!pend.length) return Promise.resolve();
+    setStatus($("saveStatus"), "Revisando contra MOVIES/DIRECTORS/RELATIONS…");
+    $("recheckBtn").disabled = true;
+    return post({ type: "checkRelations", items: pend.map(function (c) { return c.item; }) }).then(function (d) {
+      $("recheckBtn").disabled = false;
+      if (!d.ok) { setStatus($("saveStatus"), "Error: " + d.error, "err"); return; }
+      d.results.forEach(function (r, k) {
+        var c = pend[k];
+        var first = !c.check && !c.everChecked;
+        c.check = r;
+        c.everChecked = true;
+        if (r.type) c.item.type = r.type;
+        if (r.targetDirector.exists) c.item.target_director = r.targetDirector.name;
+        if (r.sourceDirector.exists) c.item.source_director = r.sourceDirector.name;
+        // Marcar por defecto solo las que no tienen avisos; las ambiguas o
+        // con película fuera de MOVIES quedan para decidir a mano.
+        if (first) c.checked = !r.errors.length && !r.warnings.length;
+        if (r.errors.length) c.checked = false;
+      });
+      var ok = d.results.filter(function (r) { return !r.errors.length && !r.warnings.length; }).length;
+      setStatus($("saveStatus"), ok + " listas, " + (d.results.length - ok) + " para mirar.", "");
+      renderCands();
+    }).catch(function () {
+      $("recheckBtn").disabled = false;
+      setStatus($("saveStatus"), "No se pudo conectar con el backend.", "err");
+    });
+  }
+  $("recheckBtn").onclick = runCheck;
+
+  $("saveBtn").onclick = function () {
+    var sel = cands.filter(function (c) { return c.checked && !c.saved; });
+    if (!sel.length) return;
+    var bad = sel.filter(function (c) { return c.check && c.check.errors.length; });
+    if (bad.length) { setStatus($("saveStatus"), "Hay marcadas con errores (✖): corrígelas o desmárcalas.", "err"); return; }
+    var items = sel.map(function (c) {
+      var it = Object.assign({}, c.item);
+      // Ambigua sin elegir: se usa la que la revisión mostró seleccionada.
+      ["source", "target"].forEach(function (side) {
+        if (c.check && c.check[side].state === "ambiguo" && !it[side + "_movie_id"]) it[side + "_movie_id"] = c.check[side].id;
+      });
+      return it;
+    });
+    $("saveBtn").disabled = true;
+    setStatus($("saveStatus"), "Guardando en RELATIONS…");
+    post({ type: "addRelations", items: items }).then(function (d) {
+      if (!d.ok) { setStatus($("saveStatus"), "Error: " + d.error, "err"); updateSaveBtn(); return; }
+      var fails = [];
+      d.results.forEach(function (r) {
+        var c = sel[r.i];
+        if (r.ok) { c.saved = true; c.savedRow = r.row; c.checked = false; }
+        else fails.push("#" + (cands.indexOf(c) + 1) + ": " + r.error);
+      });
+      setStatus($("saveStatus"),
+        d.added + " guardadas ✓" + (fails.length ? " · no se guardaron: " + fails.join(" · ") : ""),
+        fails.length ? "err" : "ok");
+      renderCands();
+      refreshCurrent();
+    }).catch(function () {
+      setStatus($("saveStatus"), "No se pudo conectar. Vuelve a guardar: las que sí entraron se saltan solas.", "err");
+      updateSaveBtn();
+    });
+  };
+
+  // ?director=... abre directo
+  var initial = new URLSearchParams(location.search).get("director");
+  if (initial) {
+    $("dirInput").value = initial;
+    metaPromise.then(function () { loadDirector(initial); });
+  }
+})();
+</script>
+</body>
+</html>
