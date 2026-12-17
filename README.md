@@ -18,7 +18,7 @@ npm install
 node build.mjs
 ```
 
-Si cambia `elo/apps-script/Código.js`, hay que subirlo (`clasp push`) y publicar una versión nueva del deployment que ya usa la URL de las páginas.
+Si cambia algo en `elo/apps-script/`, el workflow `.github/workflows/apps-script.yml` lo sube solo al mergear a `main`: corre `clasp push` y publica una versión nueva en el deployment que ya usa la URL de las páginas (también se puede lanzar a mano desde Actions). Necesita la API de Apps Script activada y el secreto `CLASPRC_JSON` con el contenido de `~/.clasprc.json`. El repo manda: lo que se pegue a mano en el editor web y no esté en el repo se reemplaza en la próxima subida.
 
 ## Base de datos única
 
