@@ -108,6 +108,7 @@ function syncItem(item) {
           dWins: item.dWins,
           baseElo: item.baseElo,
           expectRated: item.expectRated,
+          target: item.target || undefined,
         }],
       }),
     }).then(function (r) { return r.json(); });

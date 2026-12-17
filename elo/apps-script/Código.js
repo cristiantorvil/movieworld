@@ -830,6 +830,30 @@ function _rowIndex_(cols) {
   };
 }
 
+// ── Rewatch ──
+// Pelis ya vistas que querés rever. `rewatch` marca la fila (1 / vacío) y
+// rw_elo/rw_games/rw_win/rw_loss son un Elo APARTE ("cuál rever primero"),
+// que no toca elo_rating (el ranking de calidad). rw_ops cumple el mismo rol
+// que elo_ops para los duelos del modo Rewatch. Las columnas se agregan al
+// final de MOVIES la primera vez que hacen falta.
+var RW_COLS = { flag: 'rewatch', elo: 'rw_elo', games: 'rw_games', win: 'rw_win', loss: 'rw_loss', ops: 'rw_ops' };
+
+function _ensureRewatchCols_(sheet) {
+  var lastCol = sheet.getLastColumn();
+  var header = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h).trim(); });
+  var missing = [RW_COLS.flag, RW_COLS.elo, RW_COLS.games, RW_COLS.win, RW_COLS.loss, RW_COLS.ops]
+    .filter(function (c) { return header.indexOf(c) === -1; });
+  if (missing.length) {
+    sheet.getRange(1, lastCol + 1, 1, missing.length).setValues([missing]);
+  }
+}
+
+function _isRewatchFlag_(v) {
+  if (v === true) return true;
+  var s = String(v == null ? '' : v).trim().toLowerCase();
+  return s !== '' && s !== '0' && s !== 'false' && s !== 'no';
+}
+
 function handleEloOps(ops) {
   if (!Array.isArray(ops) || !ops.length) return _jsonOut_({ ok: true, results: [], rows: [] });
   var lock = LockService.getScriptLock();
@@ -842,25 +866,43 @@ function handleEloOps(ops) {
     var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('MOVIES');
     var filter = sheet.getFilter();
     if (filter) filter.remove();
-    var cols = _readColumns_(
-      sheet,
-      ['id', 'movie', 'year', 'rating', 'elo_rating', 'elo_games', 'elo_win', 'elo_loss', ELO_OPS_COL],
-      true
-    );
+    var anyRw = ops.some(function (op) { return op && op.target === 'rw'; });
+    if (anyRw) _ensureRewatchCols_(sheet);
+    var names = ['id', 'movie', 'year', 'rating', 'elo_rating', 'elo_games', 'elo_win', 'elo_loss', ELO_OPS_COL];
+    if (anyRw) names = names.concat([RW_COLS.flag, RW_COLS.elo, RW_COLS.games, RW_COLS.win, RW_COLS.loss, RW_COLS.ops]);
+    var cols = _readColumns_(sheet, names, true);
     var findRow = _rowIndex_(cols);
     var ratings = cols.get('rating') || [];
-    var elos = cols.get('elo_rating');
-    var games = cols.get('elo_games');
-    var wins = cols.get('elo_win');
-    var losses = cols.get('elo_loss');
-    var opsCol = cols.get(ELO_OPS_COL) || new Array(cols.n).fill('');
-    if (!elos || !games || !wins || !losses) {
+    var blank = function () { return new Array(cols.n).fill(''); };
+    // Un juego de columnas por destino: el Elo de calidad (main) o el de
+    // Rewatch (rw). Cada op elige con op.target.
+    var sets = {
+      main: {
+        names: { elo: 'elo_rating', games: 'elo_games', win: 'elo_win', loss: 'elo_loss', ops: ELO_OPS_COL },
+        elos: cols.get('elo_rating'), games: cols.get('elo_games'), wins: cols.get('elo_win'),
+        losses: cols.get('elo_loss'), ops: cols.get(ELO_OPS_COL) || blank(), touched: {},
+      },
+    };
+    if (!sets.main.elos || !sets.main.games || !sets.main.wins || !sets.main.losses) {
       return _jsonOut_({ ok: false, error: 'Faltan columnas de elo en MOVIES.' });
+    }
+    var flags = [];
+    if (anyRw) {
+      flags = cols.get(RW_COLS.flag) || blank();
+      sets.rw = {
+        names: { elo: RW_COLS.elo, games: RW_COLS.games, win: RW_COLS.win, loss: RW_COLS.loss, ops: RW_COLS.ops },
+        elos: cols.get(RW_COLS.elo) || blank(), games: cols.get(RW_COLS.games) || blank(),
+        wins: cols.get(RW_COLS.win) || blank(), losses: cols.get(RW_COLS.loss) || blank(),
+        ops: cols.get(RW_COLS.ops) || blank(), touched: {},
+      };
     }
 
     var results = [];
-    var touched = {}; // fila -> true
     ops.forEach(function (op) {
+      var target = op && op.target === 'rw' ? 'rw' : 'main';
+      var set = sets[target];
+      var elos = set.elos, games = set.games, wins = set.wins, losses = set.losses, opsCol = set.ops;
+      var touched = set.touched;
       var r = findRow(op);
       if (r === -1) {
         results.push({ opId: op.opId, status: 'missing' });
@@ -875,6 +917,12 @@ function handleEloOps(ops) {
       // La peli pasó de watchlist a vista (o al revés) desde que se jugó el
       // duelo: "Marcar como vista" ya reseteó el elo, este duelo no aplica.
       if (typeof op.expectRated === 'boolean' && (_parseRating_(ratings[r]) > 0) !== op.expectRated) {
+        results.push({ opId: op.opId, status: 'stale' });
+        return;
+      }
+      // Duelo de Rewatch de una peli que ya salió de la lista ("ya la reví"
+      // o la quitaste): su Elo de rewatch se limpió, este duelo no aplica.
+      if (target === 'rw' && !_isRewatchFlag_(flags[r])) {
         results.push({ opId: op.opId, status: 'stale' });
         return;
       }
@@ -893,27 +941,32 @@ function handleEloOps(ops) {
       results.push({ opId: op.opId, status: 'applied' });
     });
 
-    var c = {
-      elo: cols.col('elo_rating'), games: cols.col('elo_games'), win: cols.col('elo_win'),
-      loss: cols.col('elo_loss'), ops: cols.col(ELO_OPS_COL),
-    };
     var rows = [];
     var ids = cols.get('id') || [];
     var titles = cols.get('movie') || [];
     var years = cols.get('year') || [];
-    Object.keys(touched).forEach(function (k) {
-      var r = Number(k);
-      if (touched[k] === 'write') {
-        sheet.getRange(r + 2, c.elo + 1).setValue(elos[r]);
-        sheet.getRange(r + 2, c.games + 1).setValue(games[r]);
-        sheet.getRange(r + 2, c.win + 1).setValue(wins[r]);
-        sheet.getRange(r + 2, c.loss + 1).setValue(losses[r]);
-        sheet.getRange(r + 2, c.ops + 1).setValue(opsCol[r]);
-      }
-      rows.push({
-        tmdbId: ids[r], title: String(titles[r]), year: years[r],
-        elo: elos[r], games: games[r], wins: wins[r], losses: losses[r],
-        ops: String(opsCol[r] || '').split(',').filter(String),
+    Object.keys(sets).forEach(function (target) {
+      var set = sets[target];
+      var c = {
+        elo: cols.col(set.names.elo), games: cols.col(set.names.games), win: cols.col(set.names.win),
+        loss: cols.col(set.names.loss), ops: cols.col(set.names.ops),
+      };
+      Object.keys(set.touched).forEach(function (k) {
+        var r = Number(k);
+        if (set.touched[k] === 'write') {
+          sheet.getRange(r + 2, c.elo + 1).setValue(set.elos[r]);
+          sheet.getRange(r + 2, c.games + 1).setValue(set.games[r]);
+          sheet.getRange(r + 2, c.win + 1).setValue(set.wins[r]);
+          sheet.getRange(r + 2, c.loss + 1).setValue(set.losses[r]);
+          sheet.getRange(r + 2, c.ops + 1).setValue(set.ops[r]);
+        }
+        var row = {
+          tmdbId: ids[r], title: String(titles[r]), year: years[r],
+          elo: set.elos[r], games: set.games[r], wins: set.wins[r], losses: set.losses[r],
+          ops: String(set.ops[r] || '').split(',').filter(String),
+        };
+        if (target === 'rw') row.target = 'rw';
+        rows.push(row);
       });
     });
     SpreadsheetApp.flush();
@@ -933,19 +986,24 @@ function handleEloOps(ops) {
 function handlePullElo(opIds) {
   try {
     var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('MOVIES');
-    var names = ['id', 'movie', 'year', 'rating', 'diary_count', 'elo_rating', 'elo_games', 'elo_win', 'elo_loss'];
-    var cols = _readColumns_(sheet, opIds.length ? names.concat([ELO_OPS_COL]) : names, false);
+    _ensureRewatchCols_(sheet);
+    var names = ['id', 'movie', 'year', 'rating', 'diary_count', 'elo_rating', 'elo_games', 'elo_win', 'elo_loss',
+      RW_COLS.flag, RW_COLS.elo, RW_COLS.games, RW_COLS.win, RW_COLS.loss];
+    var cols = _readColumns_(sheet, opIds.length ? names.concat([ELO_OPS_COL, RW_COLS.ops]) : names, false);
     var data = names.map(function (n) { return cols.get(n) || []; });
+    var flagIdx = names.indexOf(RW_COLS.flag);
     var rows = [];
     for (var i = 0; i < cols.n; i++) {
       if (!data[1][i]) continue;
-      rows.push(data.map(function (d) { return d[i] === undefined ? '' : d[i]; }));
+      var row = data.map(function (d) { return d[i] === undefined ? '' : d[i]; });
+      row[flagIdx] = _isRewatchFlag_(row[flagIdx]);
+      rows.push(row);
     }
     var applied = [];
     if (opIds.length) {
       var want = {};
       opIds.forEach(function (id) { want[id] = true; });
-      (cols.get(ELO_OPS_COL) || []).forEach(function (cell) {
+      (cols.get(ELO_OPS_COL) || []).concat(cols.get(RW_COLS.ops) || []).forEach(function (cell) {
         String(cell || '').split(',').forEach(function (id) {
           if (id && want[id]) applied.push(id);
         });
@@ -953,7 +1011,8 @@ function handlePullElo(opIds) {
     }
     return _jsonOut_({
       ok: true,
-      cols: ['tmdbId', 'title', 'year', 'rating', 'plays', 'elo', 'games', 'wins', 'losses'],
+      cols: ['tmdbId', 'title', 'year', 'rating', 'plays', 'elo', 'games', 'wins', 'losses',
+        'rewatch', 'rwElo', 'rwGames', 'rwWins', 'rwLosses'],
       rows: rows,
       applied: applied,
     });
@@ -3203,8 +3262,14 @@ function handlePull() {
   try {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var sheet = ss.getSheetByName('MOVIES');
+    _ensureRewatchCols_(sheet);
     var values = sheet.getDataRange().getValues();
     var header = values[0];
+    var rwFlagCol = header.indexOf(RW_COLS.flag);
+    var rwEloCol = header.indexOf(RW_COLS.elo);
+    var rwGamesCol = header.indexOf(RW_COLS.games);
+    var rwWinCol = header.indexOf(RW_COLS.win);
+    var rwLossCol = header.indexOf(RW_COLS.loss);
 
     var titleCol = header.indexOf('movie');
     var yearCol = header.indexOf('year');
@@ -3257,6 +3322,11 @@ function handlePull() {
         games: gamesCol > -1 ? row[gamesCol] : 0,
         wins: winCol > -1 ? row[winCol] : 0,
         losses: lossCol > -1 ? row[lossCol] : 0,
+        rewatch: rwFlagCol > -1 ? _isRewatchFlag_(row[rwFlagCol]) : false,
+        rwElo: rwEloCol > -1 ? row[rwEloCol] : '',
+        rwGames: rwGamesCol > -1 ? row[rwGamesCol] : 0,
+        rwWins: rwWinCol > -1 ? row[rwWinCol] : 0,
+        rwLosses: rwLossCol > -1 ? row[rwLossCol] : 0,
       };
       textFields.forEach(function (f) {
         movie[f.key] = f.col > -1 ? String(row[f.col] || '') : '';

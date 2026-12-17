@@ -60,16 +60,21 @@ class ErrorBoundary extends React.Component {
   }
 }
 
-// Modo inicial desde la URL: index.html?modo=watchlist (watchlist.html
+// Modo inicial desde la URL: index.html?modo=watchlist o ?modo=rewatch (watchlist.html
 // redirige acá). El selector del header cambia de modo sin recargar y deja
 // la URL al día, así recargar o compartir el link mantiene el modo.
 function readModeFromUrl() {
   try {
     const q = new URLSearchParams(window.location.search);
-    return q.get("modo") === "watchlist" ? "watchlist" : "vistas";
+    const m = q.get("modo");
+    return m === "watchlist" || m === "rewatch" ? m : "vistas";
   } catch (e) {
     return "vistas";
   }
+}
+
+function modeTitle(mode) {
+  return mode === "watchlist" ? "Watchlist — Cine Elo" : mode === "rewatch" ? "Rewatch — Cine Elo" : "Cine Elo";
 }
 
 function App() {
@@ -78,17 +83,17 @@ function App() {
     setMode(next);
     try {
       const url = new URL(window.location.href);
-      if (next === "watchlist") url.searchParams.set("modo", "watchlist");
+      if (next === "watchlist" || next === "rewatch") url.searchParams.set("modo", next);
       else url.searchParams.delete("modo");
       window.history.replaceState(null, "", url.toString());
     } catch (e) {
       // URL no actualizable (file://, sandbox): el modo cambia igual
     }
-    document.title = next === "watchlist" ? "Watchlist — Cine Elo" : "Cine Elo";
+    document.title = modeTitle(next);
     window.scrollTo(0, 0);
   }, []);
   React.useEffect(() => {
-    document.title = mode === "watchlist" ? "Watchlist — Cine Elo" : "Cine Elo";
+    document.title = modeTitle(mode);
   }, []);
   return (
     <ErrorBoundary>
