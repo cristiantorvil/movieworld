@@ -221,6 +221,42 @@ export const META_FIELDS = [
   { key: "type" },
 ];
 
+// ── Rewatch ──
+// Pelis vistas que querés rever: `rewatch` (bool) las marca y rwElo/rwGames/
+// rwWins/rwLosses son su Elo de "cuál rever primero", aparte del Elo de
+// calidad (columnas rewatch/rw_* en la Sheet). Viajan con el mismo nombre en
+// el pull y en el catálogo local.
+export const REWATCH_FIELDS = ["rewatch", "rwElo", "rwGames", "rwWins", "rwLosses"];
+
+export function isRewatchMovie(m) {
+  return !!(m && m.rewatch) && !isWatchlistMovie(m);
+}
+
+// El modo Rewatch reusa toda la app (duelos, ranking, torneo…), que lee
+// elo/comparisons/wins/losses. En vez de tocar cada lectura, la vista de
+// ese modo intercambia esos campos con los rw*: el intercambio es su propia
+// inversa, así que se aplica al cargar (catálogo local, pull) y otra vez al
+// guardar, y lo guardado conserva siempre el Elo de calidad en su lugar.
+// Local usa "comparisons" para los duelos; el pull usa "games".
+export function swapRewatchLocal(m) {
+  return {
+    ...m,
+    elo: m.rwElo, rwElo: m.elo,
+    comparisons: m.rwGames, rwGames: m.comparisons,
+    wins: m.rwWins, rwWins: m.wins,
+    losses: m.rwLosses, rwLosses: m.losses,
+  };
+}
+export function swapRewatchSheet(m) {
+  return {
+    ...m,
+    elo: m.rwElo, rwElo: m.elo,
+    games: m.rwGames, rwGames: m.games,
+    wins: m.rwWins, rwWins: m.wins,
+    losses: m.rwLosses, rwLosses: m.losses,
+  };
+}
+
 // Serie (id "tv<serie>" en la Sheet; "tv<serie>s<n>" eran las temporadas
 // de antes) vs. película.
 export function isSeries(m) {
@@ -339,6 +375,10 @@ export function mergeSheetIntoMovies(localMovies, sheetMovies, opts) {
       merged.wins = Number(existing.wins) || 0;
       merged.losses = existing.losses != null ? existing.losses : m.losses;
       merged.ties = existing.ties != null ? existing.ties : m.ties;
+      // El pull liviano de un backend viejo no los trae: se queda lo local.
+      REWATCH_FIELDS.forEach((key) => {
+        if (existing[key] !== undefined) merged[key] = existing[key];
+      });
       return merged;
     });
 
@@ -363,6 +403,9 @@ export function mergeSheetIntoMovies(localMovies, sheetMovies, opts) {
     movie[gamesKey] = Number(sm.games) || 0;
     metaFields.forEach(({ key, numeric }) => {
       movie[key] = sm[key] || (numeric ? null : "");
+    });
+    REWATCH_FIELDS.forEach((key) => {
+      if (sm[key] !== undefined) movie[key] = sm[key];
     });
     newOnes.push(movie);
   });
@@ -675,9 +718,10 @@ export function makeEloSyncItem(m, gamesKey, opts) {
 // jugando a la vez se combinan en vez de pisarse, y un reintento no se cuenta
 // dos veces (el backend recuerda los últimos opId aplicados por fila).
 // change: {movie (estado ANTES del duelo), dElo, dGames, dWins}.
-export function makeEloDeltaItem(change) {
+// target "rw": duelo del modo Rewatch, va a las columnas rw_* (Elo aparte).
+export function makeEloDeltaItem(change, target) {
   const m = change.movie;
-  return {
+  const item = {
     type: "eloDelta",
     opId: Math.random().toString(36).slice(2, 10) + Date.now().toString(36),
     tmdbId: m.tmdbId || "",
@@ -690,6 +734,8 @@ export function makeEloDeltaItem(change) {
     baseElo: Number(m.elo) || START_ELO,
     expectRated: !isWatchlistMovie(m),
   };
+  if (target === "rw") item.target = "rw";
+  return item;
 }
 
 function eloOpPayload(item) {
@@ -703,6 +749,7 @@ function eloOpPayload(item) {
     dWins: item.dWins,
     baseElo: item.baseElo,
     expectRated: item.expectRated,
+    target: item.target || undefined,
   };
 }
 
@@ -1190,13 +1237,18 @@ export function syncEloDurable(items, onChange) {
 // dispositivos), más los duelos de ESTE que siguen en la cola y la Sheet
 // todavía no tiene (los que no figuran en row.ops). Puro: devuelve la lista
 // nueva, o la misma si no cambió nada.
-export function overlayEloRows(localMovies, rows, queue, gamesKey) {
+// target: "rw" para la vista Rewatch (solo filas y duelos de rw_*), si no
+// solo los del Elo de calidad.
+export function overlayEloRows(localMovies, rows, queue, gamesKey, target) {
   const gk = gamesKey || "comparisons";
+  const tg = target === "rw" ? "rw" : "main";
+  rows = (rows || []).filter((r) => (r.target === "rw" ? "rw" : "main") === tg);
   if (!rows.length || !localMovies) return localMovies;
   const byKey = new Map(rows.map((r) => [movieKey(r), r]));
   const pending = new Map();
   (queue || []).forEach((item) => {
     if (item.type !== "eloDelta") return;
+    if ((item.target === "rw" ? "rw" : "main") !== tg) return;
     const key = movieKey(item);
     if (!byKey.has(key)) return;
     if ((byKey.get(key).ops || []).indexOf(item.opId) !== -1) return;
@@ -1269,6 +1321,11 @@ const SETFIELDS_COL_TO_PULL_KEY = {
   genre: "genre",
   country: "country",
   year: "year",
+  rewatch: "rewatch",
+  rw_elo: "rwElo",
+  rw_games: "rwGames",
+  rw_win: "rwWins",
+  rw_loss: "rwLosses",
 };
 
 export function reconcileWithPending(sheetMovies, appliedOpIds) {
@@ -1291,6 +1348,17 @@ export function reconcileWithPending(sheetMovies, appliedOpIds) {
         }
         const m = byKey.get(key);
         if (!m) return;
+        if (item.type === "eloDelta" && item.target === "rw") {
+          if (appliedOpIds && appliedOpIds.has(item.opId)) return;
+          if (!m.rewatch || isWatchlistMovie(m)) return;
+          const games = (Number(m.rwGames) || 0) + item.dGames;
+          const wins = (Number(m.rwWins) || 0) + item.dWins;
+          m.rwElo = (hasElo(m.rwElo) ? Number(m.rwElo) : item.baseElo) + item.dElo;
+          m.rwGames = games;
+          m.rwWins = wins;
+          m.rwLosses = Math.max(games - wins, 0);
+          return;
+        }
         if (item.type === "eloDelta") {
           if (appliedOpIds && appliedOpIds.has(item.opId)) return;
           if (item.expectRated != null && item.expectRated === isWatchlistMovie(m)) return;
@@ -1319,7 +1387,7 @@ export function reconcileWithPending(sheetMovies, appliedOpIds) {
           item.changes.forEach((c) => {
             if (!touchesRating && !isWatchlistMovie(m) && /^elo_/.test(c.col)) return;
             const k = SETFIELDS_COL_TO_PULL_KEY[c.col];
-            if (k) m[k] = c.value;
+            if (k) m[k] = k === "rewatch" ? !!c.value : c.value;
           });
         }
       });

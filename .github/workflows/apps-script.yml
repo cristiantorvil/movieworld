@@ -1,0 +1,72 @@
+# Sube elo/apps-script/ al proyecto de Apps Script de Cine Elo y publica una
+# versión nueva en la implementación que ya usan las páginas (misma URL).
+#
+# Corre solo con cada merge a main que toque elo/apps-script/, o a mano desde
+# la pestaña Actions ("Run workflow").
+#
+# Requisitos (una sola vez):
+#   1. API de Apps Script activada en https://script.google.com/home/usersettings
+#   2. Secreto del repo CLASPRC_JSON con el contenido de ~/.clasprc.json que
+#      deja `clasp login` (Settings → Secrets and variables → Actions).
+#
+# Ojo: el repo manda. Lo que se haya pegado a mano en el editor web y no esté
+# en elo/apps-script/ se reemplaza con la próxima subida.
+name: Apps Script
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "elo/apps-script/**"
+      - ".github/workflows/apps-script.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: apps-script-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SCRIPT_ID: 1d8ZYvuOJaFatEuIQC4ndJq4U_Wq532amuhE-7lnTO-5WXDsRL4VBzKeL
+  # La implementación cuya URL usan las páginas (…/macros/s/<id>/exec).
+  DEPLOYMENT_ID: AKfycbxj4NLejc7vBU17MyuJefuEA8YbjdP0czUNlGN6u96U_fYb1czZMkhUM2k_Y0gpBU0aQg
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Credencial de clasp
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          if [ -z "$CLASPRC_JSON" ]; then
+            echo "::error::Falta el secreto CLASPRC_JSON (contenido de ~/.clasprc.json tras clasp login)."
+            exit 1
+          fi
+          printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          chmod 600 "$HOME/.clasprc.json"
+          # clasp 3 guarda {"tokens":{...}}; clasp 2 guarda {"token":{...}}.
+          if node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.env.HOME+"/.clasprc.json","utf8")).tokens ? 0 : 1)'; then
+            echo "CLASP_VERSION=3.4.1" >> "$GITHUB_ENV"
+          else
+            echo "CLASP_VERSION=2.4.2" >> "$GITHUB_ENV"
+          fi
+
+      - name: Instalar clasp
+        run: npm install -g "@google/clasp@${CLASP_VERSION}"
+
+      - name: Subir y publicar
+        working-directory: elo/apps-script
+        run: |
+          # El .clasp.json del repo apunta a una carpeta de Windows.
+          printf '{"scriptId":"%s","rootDir":"."}\n' "$SCRIPT_ID" > .clasp.json
+          clasp push --force
+          clasp deploy -i "$DEPLOYMENT_ID" -d "GitHub ${GITHUB_SHA::7}"

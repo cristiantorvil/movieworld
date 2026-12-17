@@ -14,6 +14,9 @@ import {
   computeWatchlistElo,
   defaultEloFor,
   isWatchlistMovie,
+  isRewatchMovie,
+  swapRewatchLocal,
+  swapRewatchSheet,
   makeEloDeltaItem,
   syncEloDurable,
   setEloRowsListener,
@@ -321,7 +324,45 @@ export const MODES = {
     duelQuestionMore: "de las que quedan, ¿cuál querés ver primero?",
     countNoun: "en watchlist",
   },
+  rewatch: {
+    title: "REWATCH",
+    eyebrow: "las que querés volver a ver",
+    duelQuestion: "¿cuál querés rever primero?",
+    duelQuestionMore: "de las que quedan, ¿cuál querés rever primero?",
+    countNoun: "para rever",
+  },
 };
+
+// ¿La Sheet ya tiene las columnas de Rewatch (Apps Script actualizado)? Un
+// backend viejo ignora el destino "rw" de los duelos y los sumaría al Elo de
+// calidad, así que el modo Rewatch y el botón 🔁 se bloquean hasta que un
+// pull confirme que las filas traen `rewatch`. Se recuerda por navegador.
+const RW_BACKEND_KEY = "cine-elo-rewatch-backend";
+function readRwBackendOk() {
+  try {
+    return localStorage.getItem(RW_BACKEND_KEY) === "1";
+  } catch (e) {
+    return false;
+  }
+}
+
+// Vista del modo Rewatch: el catálogo con elo/duelos intercambiados por los
+// de Rewatch (ver swapRewatchLocal). Una peli recién marcada todavía no
+// tiene Elo de rewatch: arranca del Elo semilla de su rating, igual que una
+// recién vista. Al guardar se vuelve a intercambiar (swapRewatchLocal es su
+// propia inversa), así lo guardado conserva el Elo de calidad en su lugar.
+function toRewatchView(m) {
+  const v = swapRewatchLocal(m);
+  if (v.elo === "" || v.elo == null || !isFinite(Number(v.elo))) {
+    v.elo = defaultEloFor(m);
+  } else {
+    v.elo = Number(v.elo);
+  }
+  v.comparisons = Number(v.comparisons) || 0;
+  v.wins = Number(v.wins) || 0;
+  v.losses = Number(v.losses) || 0;
+  return v;
+}
 
 // Último pull exitoso de la Sheet (compartido entre modos): cambiar de modo
 // remonta la app, y sin esto cada cambio volvía a bajar el catálogo entero.
@@ -422,6 +463,11 @@ function persistMoviesNow(list) {
 
 function CineEloApp({ mode = "vistas", onModeChange }) {
   const isWL = mode === "watchlist";
+  // Rewatch: pelis ya vistas marcadas para rever, con un Elo aparte de
+  // prioridad. La app es la misma; la vista intercambia el Elo (ver
+  // toRewatchView) y los duelos van a las columnas rw_* de la Sheet.
+  const isRW = mode === "rewatch";
+  const [rwBackendOk, setRwBackendOk] = useState(readRwBackendOk);
   const modeInfo = MODES[mode] || MODES.vistas;
   const [media, setMediaState] = useState(readMediaFilter);
   const setMedia = useCallback((v) => {
@@ -440,13 +486,19 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
     });
   }, []);
   const inMode = useCallback(
-    (m) => isWatchlistMovie(m) === isWL && matchesMedia(m, media),
-    [isWL, media]
+    (m) =>
+      (isRW ? isRewatchMovie(m) : isWatchlistMovie(m) === isWL) && matchesMedia(m, media),
+    [isWL, isRW, media]
   );
   // Preferencias por modo (tamaño de duelo, modo rápido, contador...): las
   // de watchlist usan las mismas claves que ya usaba watchlist.html
   // ("cine-elo-watchlist-..."), así no se pierden con la migración.
-  const prefKey = (key) => (isWL ? key.replace(/^cine-elo-/, "cine-elo-watchlist-") : key);
+  const prefKey = (key) =>
+    isWL
+      ? key.replace(/^cine-elo-/, "cine-elo-watchlist-")
+      : isRW
+      ? key.replace(/^cine-elo-/, "cine-elo-rewatch-")
+      : key;
   const [movies, setMovies] = useState(null); // null = loading
   const [tab, setTab] = useState("comparar");
   const [newTitle, setNewTitle] = useState("");
@@ -523,11 +575,14 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
       if (!changes.length) return;
       changes.forEach((c) => markLocalEdit(c.movie));
       setSyncStatus("syncing");
-      syncEloDurable(changes.map(makeEloDeltaItem), refreshPending).then((r) => {
+      syncEloDurable(
+        changes.map((c) => makeEloDeltaItem(c, isRW ? "rw" : undefined)),
+        refreshPending
+      ).then((r) => {
         setSyncStatus(r && r.ok ? "ok" : "error");
       });
     },
-    [refreshPending]
+    [refreshPending, isRW]
   );
 
   // Cada guardado de duelos devuelve el valor real de esas filas en la
@@ -538,7 +593,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
       readPendingSync()
         .catch(() => [])
         .then((queue) => {
-          setMovies((current) => overlayEloRows(current, rows, queue));
+          setMovies((current) => overlayEloRows(current, rows, queue, undefined, isRW ? "rw" : "main"));
         });
       const dropped = results.filter((r) => r.status === "stale" || r.status === "missing").length;
       if (dropped) {
@@ -549,7 +604,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
       }
     });
     return () => setEloRowsListener(null);
-  }, [showToast]);
+  }, [showToast, isRW]);
 
   // "Sincronizar": primero SUBE lo pendiente de este navegador, después TRAE
   // la Sheet (pull liviano) — siempre en ese orden, y diciendo qué hizo.
@@ -836,8 +891,8 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
 
     const expWinner = expectedScore(winnerMovie.elo, loserMovie.elo);
     const expLoser = expectedScore(loserMovie.elo, winnerMovie.elo);
-    const winnerDelta = Math.round(getKFactor(winnerMovie.comparisons, isWL) * (1 - expWinner));
-    const loserDelta = Math.round(getKFactor(loserMovie.comparisons, isWL) * (0 - expLoser));
+    const winnerDelta = Math.round(getKFactor(winnerMovie.comparisons, isWL || isRW) * (1 - expWinner));
+    const loserDelta = Math.round(getKFactor(loserMovie.comparisons, isWL || isRW) * (0 - expLoser));
 
     const next = movies.map((m) => {
       if (m.id === winnerId) {
@@ -1102,7 +1157,15 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
       if (!data || !data.ok || !Array.isArray(data.movies) || data.movies.length === 0) {
         throw new Error((data && data.error) || "pull vacío o inválido");
       }
-      const reconciled = await reconcileWithPending(data.movies, applied);
+      if (data.movies[0] && data.movies[0].rewatch !== undefined) {
+        setRwBackendOk(true);
+        try {
+          localStorage.setItem(RW_BACKEND_KEY, "1");
+        } catch (e) {}
+      }
+      const reconciledRaw = await reconcileWithPending(data.movies, applied);
+      // Vista Rewatch: mismo intercambio de Elo que el catálogo local.
+      const reconciled = isRW ? reconciledRaw.map(swapRewatchSheet) : reconciledRaw;
       // El resumen (cuántas cambiaron, si el pull vino sospechosamente
       // corto) se calcula sobre lo último renderizado; el merge real va en
       // el updater, sobre el estado más nuevo — por si justo en el medio se
@@ -1160,7 +1223,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
       setSheetStale(true);
       return { ok: false, error: e };
     }
-  }, [refreshPending]);
+  }, [refreshPending, isRW]);
   const refreshFromSheetRef = useRef(refreshFromSheet);
   refreshFromSheetRef.current = refreshFromSheet;
 
@@ -1282,7 +1345,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
           // esperando al Sheet (con ~5300 pelis el pull completo pesa varios
           // MB y puede tardar más de 10s; antes se esperaba sin timeout y la
           // app se quedaba en "cargando" para siempre si esa espera colgaba).
-          setMovies(migrated);
+          setMovies(isRW ? migrated.map(toRewatchView) : migrated);
 
           // Sincronizamos con el Sheet en segundo plano, sin bloquear nada —
           // si no, un dispositivo/navegador que ya tenía algo guardado
@@ -1393,7 +1456,8 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
           sheetById.forEach((sm) => visitExtra(sm, sm.title));
           sheetByTitle.forEach((sm, title) => visitExtra(sm, title));
 
-          setMovies([...seeded, ...extras]);
+          const all = [...seeded, ...extras];
+          setMovies(isRW ? all.map(toRewatchView) : all);
         }
       } catch (e) {
         setMovies([]);
@@ -1415,7 +1479,11 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
     if (movies === null) return;
     (async () => {
       try {
-        await window.storage.set(STORAGE_KEY, JSON.stringify(movies), false);
+        await window.storage.set(
+          STORAGE_KEY,
+          JSON.stringify(isRW ? movies.map(swapRewatchLocal) : movies),
+          false
+        );
       } catch (e) {
         // ignore transient storage errors
       }
@@ -1568,7 +1636,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
   // de esa campana al desvío real de tus ratings.
   const eloRatingStats = useMemo(() => {
     // En Watchlist no hay rating propio contra el cual proyectar.
-    if (isWL || ratedRanking.length < 2) return null;
+    if (isWL || isRW || ratedRanking.length < 2) return null;
     const sortedElos = ratedRanking.map((m) => m.elo).sort((a, b) => a - b);
     const ratings = ratedRanking.map((m) => Number(m.rating));
     const mean = (arr) => arr.reduce((s, x) => s + x, 0) / arr.length;
@@ -1577,7 +1645,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
     const meanRating = mean(ratings);
     const stdRating = std(ratings, meanRating);
     return { sortedElos, meanRating, stdRating };
-  }, [ratedRanking, isWL]);
+  }, [ratedRanking, isWL, isRW]);
 
   // Escala 1-10 (el doble de la escala real de 0.5-5) solo para mostrar —
   // el rating que se guarda sigue siendo 0.5-5 en todos lados.
@@ -1647,7 +1715,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
     const bottom10 = modeRanking.slice(Math.max(modeRanking.length - 10, 0)).reverse(); // peor primero
 
     // Rating real vs proyectado: solo tiene sentido con pelis ya vistas.
-    const withDiff = (isWL ? [] : modeRanking)
+    const withDiff = (isWL || isRW ? [] : modeRanking)
       .filter((m) => m.comparisons >= 10)
       .map((m) => {
         const gold = Number(m.rating) * 2;
@@ -1685,7 +1753,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
 
     let eloGainers = [];
     let eloLosers = [];
-    if (!isWL && rankHistoryData && rankHistoryData.length >= 2) {
+    if (!isWL && !isRW && rankHistoryData && rankHistoryData.length >= 2) {
       const sortedSnaps = [...rankHistoryData].sort((a, b) => a.t - b.t);
       const oldest = sortedSnaps[0];
       const newest = sortedSnaps[sortedSnaps.length - 1];
@@ -1723,7 +1791,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
       totalRated: modeRanking.length,
       avgElo,
     };
-  }, [movies, modeMovies, modeRanking, isWL, projectedRating, rankHistoryData]);
+  }, [movies, modeMovies, modeRanking, isWL, isRW, projectedRating, rankHistoryData]);
 
   const yearBounds = useMemo(() => {
     if (!movies) return [1900, new Date().getFullYear()];
@@ -1776,6 +1844,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
   useEffect(() => {
     if (
       isWL ||
+      isRW ||
       (tab !== "evolucion" && tab !== "resumen") ||
       rankHistoryData !== null ||
       !movies
@@ -1829,7 +1898,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
         setRankHistoryData([]);
       }
     })();
-  }, [tab, rankHistoryData, movies, syncUrl, isWL]);
+  }, [tab, rankHistoryData, movies, syncUrl, isWL, isRW]);
 
   const EVO_MAX_MOVIES = 10;
   const EVO_PALETTE = [
@@ -2078,7 +2147,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
         return gold >= duelGoldMin && gold <= duelGoldMax;
       });
     }
-    if (!isWL && (duelSilverMin > 0 || duelSilverMax < 10)) {
+    if (!isWL && !isRW && (duelSilverMin > 0 || duelSilverMax < 10)) {
       pool = pool.filter((m) => {
         const silver = projectedRating(m.elo);
         return silver != null && silver >= duelSilverMin && silver <= duelSilverMax;
@@ -2090,6 +2159,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
     modeMovies,
     modeRanking,
     isWL,
+    isRW,
     duelRankMin,
     duelRankMax,
     duelYearMin,
@@ -2132,7 +2202,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
     return withDiff.slice(0, 24);
   }, [biasedMode, duelPool, projectedRating]);
 
-  const [placement, setPlacementState] = useState(() => (isWL ? null : readPlacement()));
+  const [placement, setPlacementState] = useState(() => (isWL || isRW ? null : readPlacement()));
   const setPlacement = useCallback((p) => {
     writePlacement(p);
     setPlacementState(p);
@@ -2398,6 +2468,71 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
     syncDurable({ type: "create", tmdbId: newMovie.tmdbId, title: newMovie.title, year: newMovie.year || "", payload }, refreshPending);
   };
 
+  // ── Rewatch: marcar / sacar de la lista ──
+  // on=true la suma a Rewatch (desde Vistas). on=false la saca: con
+  // opts.rewatched es "ya la reví" (suma una vista); sin eso es solo
+  // quitarla. Al salir se limpia su Elo de rewatch, así si vuelve más
+  // adelante arranca de nuevo. Va por setFields con la cola durable.
+  const setRewatch = useCallback(
+    (movie, on, opts) => {
+      const o = opts || {};
+      const tmdbId = movie.tmdbId || "";
+      const title = movie.title;
+      const year = movie.year;
+      // En la vista Rewatch el Elo de rewatch está en elo/comparisons/wins;
+      // en Vistas, en rwElo/rwGames/rwWins.
+      const rw = isRW
+        ? { elo: movie.elo, games: movie.comparisons, wins: movie.wins }
+        : { elo: movie.rwElo, games: movie.rwGames, wins: movie.rwWins };
+      const prev = {
+        rewatch: !!movie.rewatch,
+        plays: Number(movie.plays) || 0,
+        rw: { elo: rw.elo === undefined ? "" : rw.elo, games: Number(rw.games) || 0, wins: Number(rw.wins) || 0 },
+      };
+      const newPlays = o.rewatched ? prev.plays + 1 : prev.plays;
+      const rwState = (st) =>
+        isRW
+          ? { elo: st.elo === "" ? defaultEloFor(movie) : st.elo, comparisons: st.games, wins: st.wins, losses: Math.max(st.games - st.wins, 0) }
+          : { rwElo: st.elo, rwGames: st.games, rwWins: st.wins, rwLosses: Math.max(st.games - st.wins, 0) };
+      const apply = (flag, plays, st) => {
+        markLocalEdit(movie);
+        setMovies((current) =>
+          current.map((m) => (m.id === movie.id ? { ...m, rewatch: flag, plays, ...rwState(st) } : m))
+        );
+      };
+      const rwCols = (st) => [
+        { col: "rw_elo", value: st.elo },
+        { col: "rw_games", value: st.games },
+        { col: "rw_win", value: st.wins },
+        { col: "rw_loss", value: Math.max(st.games - st.wins, 0) },
+      ];
+      const cleared = { elo: "", games: 0, wins: 0 };
+      const changes = [{ col: "rewatch", value: on ? 1 : "" }];
+      if (!on) changes.push(...rwCols(cleared));
+      if (newPlays !== prev.plays) changes.push({ col: "diary_count", value: newPlays });
+      apply(on, newPlays, on ? prev.rw : cleared);
+      if (!on && pair && pair.some((p) => p.id === movie.id)) setPair(null);
+      syncDurable({ type: "setFields", tmdbId, title, year, changes }, refreshPending);
+      showToast(
+        on
+          ? `"${title}" agregada a Rewatch.`
+          : o.rewatched
+          ? `"${title}" revista (${newPlays}x) — salió de Rewatch.`
+          : `"${title}" salió de Rewatch.`,
+        {
+          actionLabel: "Deshacer",
+          onAction: () => {
+            apply(prev.rewatch, prev.plays, prev.rw);
+            const undo = [{ col: "rewatch", value: prev.rewatch ? 1 : "" }, ...rwCols(prev.rw)];
+            if (newPlays !== prev.plays) undo.push({ col: "diary_count", value: prev.plays });
+            syncDurable({ type: "setFields", tmdbId, title, year, changes: undo }, refreshPending);
+          },
+        }
+      );
+    },
+    [isRW, pair, refreshPending, showToast]
+  );
+
   const removeMovie = (id) => {
     const movie = movies.find((m) => m.id === id);
     if (!movie) return;
@@ -2494,8 +2629,8 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
         const eloB = eloRunning.get(b.id);
         const expA = expectedScore(eloA, eloB);
         const expB = expectedScore(eloB, eloA);
-        const deltaA = Math.round(getKFactor(comparisonsRunning.get(a.id), isWL) * (1 - expA));
-        const deltaB = Math.round(getKFactor(comparisonsRunning.get(b.id), isWL) * (0 - expB));
+        const deltaA = Math.round(getKFactor(comparisonsRunning.get(a.id), isWL || isRW) * (1 - expA));
+        const deltaB = Math.round(getKFactor(comparisonsRunning.get(b.id), isWL || isRW) * (0 - expB));
         eloRunning.set(a.id, eloA + deltaA);
         eloRunning.set(b.id, eloB + deltaB);
         comparisonsRunning.set(a.id, comparisonsRunning.get(a.id) + 1);
@@ -2555,7 +2690,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
       .set(prefKey("cine-elo-duel-count"), String(newDuelCount), false)
       .catch(() => {});
     // Los cortes de historial (Evolución) son del ranking de vistas.
-    if (!isWL && newDuelCount % SNAPSHOT_INTERVAL === 0) {
+    if (!isWL && !isRW && newDuelCount % SNAPSHOT_INTERVAL === 0) {
       saveRankSnapshot(next);
     }
 
@@ -2660,7 +2795,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = isWL ? "watchlist-cine-elo.csv" : "cine-elo-progreso.csv";
+    a.download = isWL ? "watchlist-cine-elo.csv" : isRW ? "rewatch-cine-elo.csv" : "cine-elo-progreso.csv";
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -3027,8 +3162,8 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
           <div className="mode-switch" role="tablist" aria-label="Modo">
             <button
               type="button"
-              className={"mode-btn" + (!isWL ? " active" : "")}
-              onClick={() => !isWL || (onModeChange && onModeChange("vistas"))}
+              className={"mode-btn" + (!isWL && !isRW ? " active" : "")}
+              onClick={() => (!isWL && !isRW) || (onModeChange && onModeChange("vistas"))}
             >
               🎬 Vistas
             </button>
@@ -3038,6 +3173,13 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
               onClick={() => isWL || (onModeChange && onModeChange("watchlist"))}
             >
               🍿 Watchlist
+            </button>
+            <button
+              type="button"
+              className={"mode-btn" + (isRW ? " active" : "")}
+              onClick={() => isRW || (onModeChange && onModeChange("rewatch"))}
+            >
+              🔁 Rewatch
             </button>
           </div>
           <div className="mode-switch media-switch" role="tablist" aria-label="Películas o series">
@@ -3115,7 +3257,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
         >
           Ranking
         </button>
-        {!isWL && (
+        {!isWL && !isRW && (
           <button
             className={"tab" + (tab === "evolucion" ? " active" : "")}
             onClick={() => setTab("evolucion")}
@@ -3144,6 +3286,20 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
       </nav>
 
       <main className="main">
+        {isRW && !rwBackendOk ? (
+          <section>
+            <div className="empty">
+              <p className="empty-title">Falta actualizar Apps Script.</p>
+              <p className="empty-body">
+                Rewatch guarda su propio Elo en columnas nuevas de la Sheet, y el
+                backend publicado todavía no las conoce. Sube la versión nueva
+                de Código.js y publica una "Nueva versión" de la
+                implementación; después toca ⟳ arriba.
+              </p>
+            </div>
+          </section>
+        ) : (
+        <>
         {tab === "comparar" && (
           <section>
             {modeMovies.length < 2 ? (
@@ -3152,6 +3308,8 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                 <p className="empty-body">
                   {isWL
                     ? 'Necesitás al menos dos pelis sin ver. Agregalas (o importá tu watchlist de Letterboxd) en "Mis pelis".'
+                    : isRW
+                    ? 'Necesitás al menos dos pelis para rever. Súmalas en "Mis pelis", o con el botón 🔁 del Ranking de Vistas.'
                     : 'Agrega al menos dos películas en la pestaña "Mis pelis" para empezar a compararlas.'}
                 </p>
                 <button className="btn-gold" onClick={() => setTab("gestionar")}>
@@ -3233,7 +3391,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                         ⚔️ Duelo de directores
                         {directorDuelActive ? " · ON" : ""}
                       </button>
-                      {!isWL && (
+                      {!isWL && !isRW && (
                       <button
                         className={
                           "quick-toggle" + (biasedMode === "over" ? " active" : "")
@@ -3244,7 +3402,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                         📈 Sobrevalorados{biasedMode === "over" ? " · ON" : ""}
                       </button>
                       )}
-                      {!isWL && (
+                      {!isWL && !isRW && (
                       <button
                         className={
                           "quick-toggle" + (biasedMode === "under" ? " active" : "")
@@ -3460,6 +3618,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                       />
                     </label>
 
+                    {!isRW && (
                     <label className="filter-label">
                       Rango de rating plateado
                       <span className="filter-range-value">
@@ -3478,6 +3637,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                         }}
                       />
                     </label>
+                    )}
                     </>
                     )}
 
@@ -4005,8 +4165,14 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                     projectedRating={projectedRating}
                     onDuel={duelSpecificMovie}
                     onRate={isWL ? saveMovieRating : null}
-                    onRemove={isWL ? removeMovie : null}
-                    showRuntime={isWL}
+                    onRemove={isWL ? removeMovie : isRW ? (id) => {
+                      const m = movies.find((x) => x.id === id);
+                      if (m) setRewatch(m, false);
+                    } : null}
+                    removeLabel={isRW ? "Quitar de Rewatch" : "Quitar de la watchlist"}
+                    onRewatched={isRW ? (m) => setRewatch(m, false, { rewatched: true }) : null}
+                    onToggleRewatch={!isWL && !isRW && rwBackendOk ? (m) => setRewatch(m, !m.rewatch) : null}
+                    showRuntime={isWL || isRW}
                   />
                 )}
               </>
@@ -4376,12 +4542,14 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                 <p className="empty-body">
                   {isWL
                     ? "Agregá y dueleá algunas películas de la watchlist primero."
+                    : isRW
+                    ? "Suma pelis a Rewatch y dueléalas primero."
                     : "Puntúa y duelea algunas películas primero."}
                 </p>
               </div>
             ) : (
               <div className="summary-grid">
-                {!isWL && (
+                {!isWL && !isRW && (
                 <>
                 <div className="summary-card">
                   <p className="summary-card-title">📈 Sobrevaloradas</p>
@@ -4428,7 +4596,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                 <div className="summary-card">
                   <p className="summary-card-title">Top 10</p>
                   <p className="summary-card-sub">
-                    {isWL ? "las de mayor Elo — más ganas de verlas" : "las de mayor Elo"}
+                    {isWL ? "las de mayor Elo — más ganas de verlas" : isRW ? "las de mayor Elo — más ganas de reverlas" : "las de mayor Elo"}
                   </p>
                   <SummaryList
                     onDuel={duelSpecificMovie}
@@ -4440,7 +4608,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                 <div className="summary-card">
                   <p className="summary-card-title">Bottom 10</p>
                   <p className="summary-card-sub">
-                    {isWL ? "las de menor Elo — menos prioridad para ver" : "las de menor Elo"}
+                    {isWL ? "las de menor Elo — menos prioridad para ver" : isRW ? "las de menor Elo — menos prioridad para rever" : "las de menor Elo"}
                   </p>
                   <SummaryList
                     onDuel={duelSpecificMovie}
@@ -4514,7 +4682,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                       <span className="summary-kpi-value">
                         {summaryStats.totalRated}
                       </span>
-                      <span className="summary-kpi-label">{isWL ? "en watchlist" : "puntuadas"}</span>
+                      <span className="summary-kpi-label">{isWL ? "en watchlist" : isRW ? "para rever" : "puntuadas"}</span>
                     </div>
                     <div className="summary-kpi">
                       <span className="summary-kpi-value">
@@ -4535,6 +4703,10 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
 
         {tab === "gestionar" && (
           <section>
+            {isRW ? (
+              <RewatchAdder movies={movies} onAdd={(m) => setRewatch(m, true)} />
+            ) : (
+            <>
             <form className="add-form" onSubmit={addMovie}>
               <div className="add-form-fields">
                 <input
@@ -4569,6 +4741,8 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
               </button>
             </form>
             {error && <p className="form-error">{error}</p>}
+            </>
+            )}
 
             <p className="counter" style={{ margin: "4px 0 12px" }}>
               {modeMovies.length} películas {modeInfo.countNoun} · {movies.length} en todo tu catálogo
@@ -4615,8 +4789,8 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                       <span className="manage-elo">{m.elo}</span>
                       <button
                         className="remove-btn"
-                        onClick={() => removeMovie(m.id)}
-                        aria-label={`Quitar ${m.title}`}
+                        onClick={() => (isRW ? setRewatch(m, false) : removeMovie(m.id))}
+                        aria-label={isRW ? `Quitar ${m.title} de Rewatch` : `Quitar ${m.title}`}
                       >
                         ×
                       </button>
@@ -4638,7 +4812,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
 
             <div style={{ marginTop: "28px", textAlign: "center" }}>
               <button className="skip" onClick={exportProgress}>
-                {isWL ? "exportar mi watchlist (CSV)" : "exportar mi progreso (CSV)"}
+                {isWL ? "exportar mi watchlist (CSV)" : isRW ? "exportar mi lista de rewatch (CSV)" : "exportar mi progreso (CSV)"}
               </button>
             </div>
 
@@ -4669,7 +4843,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
               >
                 guardar URL
               </button>{" "}
-              <button
+              {!isRW && <button
                 className="skip"
                 onClick={bulkSyncAll}
                 disabled={bulkSyncing || !syncUrl}
@@ -4679,7 +4853,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                   : isWL
                   ? "subir mi watchlist local a la Sheet"
                   : "sincronizar todo mi progreso ahora"}
-              </button>{" "}
+              </button>}{" "}
               <button
                 className="skip"
                 onClick={restoreFromSheet}
@@ -4704,7 +4878,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
               </p>
             </div>
 
-            {!isWL && (
+            {!isWL && !isRW && (
             <>
             <div className="sync-panel">
               <p className="sync-title">Historial de posiciones</p>
@@ -4756,6 +4930,8 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
             </>
             )}
           </section>
+        )}
+        </>
         )}
       </main>
 
@@ -5670,6 +5846,60 @@ function InlineRatingDiff({ movie, gold, silver, diff, onSave }) {
 // "¿Ya la viste?" de la Watchlist: mismo <select> en el lugar que el
 // rating editable de Resumen — elegir un rating la pasa a vistas
 // (saveMovieRating resetea su elo/duelos y ofrece deshacer).
+// "Mis pelis" del modo Rewatch: buscar entre las vistas y sumarlas a la
+// lista. movies es la vista Rewatch (el Elo de calidad está en rwElo).
+function RewatchAdder({ movies, onAdd }) {
+  const [q, setQ] = useState("");
+  const query = q.trim().toLowerCase();
+  const candidates = useMemo(() => {
+    if (query.length < 2) return [];
+    return movies
+      .filter((m) => !isWatchlistMovie(m) && !m.rewatch && String(m.title).toLowerCase().includes(query))
+      .sort((a, b) => (Number(b.rwElo) || 0) - (Number(a.rwElo) || 0))
+      .slice(0, 30);
+  }, [movies, query]);
+  return (
+    <div className="rewatch-adder">
+      <input
+        className="add-input"
+        type="text"
+        placeholder="Buscar una peli vista para sumar a Rewatch…"
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+        style={{ width: "100%" }}
+      />
+      <p className="sync-hint" style={{ margin: "6px 0 10px" }}>
+        También podés sumarlas con el botón 🔁 del Ranking de Vistas.
+      </p>
+      {query.length >= 2 && (
+        candidates.length ? (
+          <ul className="manage-list">
+            {candidates.map((m) => (
+              <li key={m.id} className="manage-row">
+                <span className="manage-title">
+                  {m.title}
+                  {m.year ? ` (${m.year})` : ""}
+                  <span className="rank-year">
+                    {" "}· ★ {Number(m.rating) * 2}
+                    {m.plays ? ` · vista ${m.plays}x` : ""}
+                  </span>
+                </span>
+                <button className="btn-gold rewatch-add-btn" type="button" onClick={() => onAdd(m)}>
+                  + Rewatch
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="sync-hint" style={{ textAlign: "center" }}>
+            Ninguna peli vista coincide (o ya están en Rewatch).
+          </p>
+        )
+      )}
+    </div>
+  );
+}
+
 function MarkWatchedButton({ movie, onSave }) {
   const [editing, setEditing] = useState(false);
   if (editing) {
@@ -5717,7 +5947,7 @@ function formatRuntime(minutes) {
   return m ? `${h} h ${m} min` : `${h} h`;
 }
 
-function RankingList({ ranking, filterText, globalRanking, projectedRating, onDuel, onRate, onRemove, showRuntime }) {
+function RankingList({ ranking, filterText, globalRanking, projectedRating, onDuel, onRate, onRemove, removeLabel, onRewatched, onToggleRewatch, showRuntime }) {
   const source = globalRanking || ranking;
   const q = filterText.trim().toLowerCase();
   const filtered = q
@@ -5756,6 +5986,21 @@ function RankingList({ ranking, filterText, globalRanking, projectedRating, onDu
                   >
                     ✏️
                   </a>
+                  {onToggleRewatch && (
+                    <button
+                      type="button"
+                      className={"rank-rewatch" + (m.rewatch ? " active" : "")}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleRewatch(m);
+                      }}
+                      title={m.rewatch ? "Está en Rewatch — tocá para sacarla" : "Agregar a Rewatch (para rever)"}
+                      aria-label={m.rewatch ? `Sacar ${m.title} de Rewatch` : `Agregar ${m.title} a Rewatch`}
+                      aria-pressed={!!m.rewatch}
+                    >
+                      🔁
+                    </button>
+                  )}
                   {onRemove && (
                     // Borrar directo desde el Ranking de la Watchlist (pide
                     // confirmación y va por la cola durable, ver removeMovie).
@@ -5766,7 +6011,7 @@ function RankingList({ ranking, filterText, globalRanking, projectedRating, onDu
                         e.stopPropagation();
                         onRemove(m.id);
                       }}
-                      title="Quitar de la watchlist"
+                      title={removeLabel || "Quitar de la watchlist"}
                       aria-label={`Quitar ${m.title}`}
                     >
                       🗑️
@@ -5783,6 +6028,28 @@ function RankingList({ ranking, filterText, globalRanking, projectedRating, onDu
                   {(() => {
                     if (onRate) {
                       return <MarkWatchedButton movie={m} onSave={onRate} />;
+                    }
+                    if (onRewatched) {
+                      return (
+                        <>
+                          {Number(m.rating) > 0 && (
+                            <span className="movie-card-rating-gold" title="Tu rating">
+                              ★ {Number(m.rating) * 2}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            className="mark-watched-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onRewatched(m);
+                            }}
+                            title="Ya la reviste: suma una vista y sale de Rewatch"
+                          >
+                            ✅ ¿ya la reviste?
+                          </button>
+                        </>
+                      );
                     }
                     if (Number(m.rating) > 0 && proj != null) {
                       const gold = Number(m.rating) * 2;
@@ -6797,6 +7064,31 @@ function StyleSheet() {
       }
       .rank-delete:hover {
         opacity: 1;
+      }
+      .rank-rewatch {
+        flex-shrink: 0;
+        background: none;
+        border: none;
+        padding: 0 0 0 6px;
+        font-size: 12px;
+        line-height: 1;
+        opacity: 0.3;
+        filter: grayscale(1);
+        cursor: pointer;
+      }
+      .rank-rewatch:hover {
+        opacity: 0.8;
+      }
+      .rank-rewatch.active {
+        opacity: 1;
+        filter: none;
+      }
+      .rewatch-add-btn {
+        flex-shrink: 0;
+        width: auto;
+        padding: 6px 10px;
+        font-size: 12px;
+        margin: 0;
       }
       .rank-meta {
         font-size: 11px;
