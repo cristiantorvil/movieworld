@@ -184,15 +184,22 @@ const SEED_MOVIES = [["Four Rooms",1995,2,1,"Robert Rodriguez","Comedy","75aHn1N
 // genuinamente lisa por construcción, sin importar cómo esté agrupado el
 // Elo de origen.
 // Dorado vs plateado. El dorado (tu nota x2) es entero: 1, 2, ..., 10. El
-// plateado es continuo en pasos de 0.1 entre 0.1 y 10, y cada dorado N
-// equivale al tramo de plateado (N-1, N]: 0.1-1.0 es un 1, 5.1-6.0 es un 6,
-// 9.1-10 es un 10. La diferencia es 0 si el plateado cae dentro del tramo de
-// tu nota y, si no, cuánto se sale del tramo (positivo = el dorado queda por
-// encima). Ej.: dorado 6 y plateado 5.3 -> 0; plateado 6.8 -> -0.8;
-// plateado 4.2 -> +0.9 (le falta 0.9 para llegar a 5.1).
+// plateado es continuo en pasos de 0.1 entre 0.5 y 10.5, y cada dorado N es
+// el tramo de plateado que redondea a N: 0.5-1.4 es un 1, 5.5-6.4 es un 6,
+// 9.5-10.5 es un 10. Así cada nota queda en el centro de su tramo y el
+// centro de toda la escala es 5.5, igual que el de los dorados (1 a 10).
+// La diferencia es 0 si el plateado cae dentro del tramo de tu nota y, si
+// no, cuánto se sale del tramo (positivo = el dorado queda por encima).
+// Ej.: dorado 6 y plateado 6.3 -> 0; plateado 6.8 -> -0.4 (se pasa 0.4 del
+// 6.4); plateado 4.9 -> +0.6 (le falta 0.6 para llegar a 5.5).
+const SILVER_MIN = 0.5;
+const SILVER_MAX = 10.5;
+function silverBucket(silver) {
+  return Math.max(1, Math.min(10, Math.floor(silver + 0.5 + 1e-9)));
+}
 function goldSilverDiff(gold, silver) {
-  const top = gold;
-  const bottom = Math.round((gold - 0.9) * 10) / 10;
+  const top = gold >= 10 ? SILVER_MAX : Math.round((gold + 0.4) * 10) / 10;
+  const bottom = Math.round((gold - 0.5) * 10) / 10;
   if (silver > top) return Math.round((top - silver) * 10) / 10;
   if (silver < bottom) return Math.round((bottom - silver) * 10) / 10;
   return 0;
@@ -666,7 +673,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
   const [duelShortsOnly, setDuelShortsOnly] = useState(false);
   const [duelGoldMin, setDuelGoldMin] = useState(1);
   const [duelGoldMax, setDuelGoldMax] = useState(10);
-  const [duelSilverMin, setDuelSilverMin] = useState(0);
+  const [duelSilverMin, setDuelSilverMin] = useState(1);
   const [duelSilverMax, setDuelSilverMax] = useState(10);
   const [winnerStaysMode, setWinnerStaysMode] = useState(false);
   const [loserStaysMode, setLoserStaysMode] = useState(false);
@@ -1650,11 +1657,11 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
   // Escala 1-10 (el doble de la escala real de 0.5-5) solo para mostrar —
   // el rating que se guarda sigue siendo 0.5-5 en todos lados.
   //
-  // El plateado va de 0.1 a 10 y cada tramo de 1 equivale a un dorado (ver
-  // goldSilverDiff: 0.1-1.0 es un 1, 5.1-6.0 es un 6). El centro de la
-  // proyección es la mitad de esa escala, 5.0 (PROJECTED_RATING_CENTER =
-  // 2.5★): la mitad de las pelis cae en los tramos 1-5 y la otra mitad en los
-  // tramos 6-10, igual que la mitad de los dorados posibles. No es el
+  // El plateado va de 0.5 a 10.5 y cada tramo de 1 equivale a un dorado (ver
+  // goldSilverDiff: 0.5-1.4 es un 1, 5.5-6.4 es un 6). El centro de la
+  // proyección es la mitad de esa escala, 5.5 (PROJECTED_RATING_CENTER =
+  // 2.75★): la mitad de las pelis cae en los tramos 1-5 y la otra mitad en
+  // los tramos 6-10, igual que la mitad de los dorados posibles. No es el
   // promedio de tus ratings: el plateado dice dónde cae la peli en una
   // escala neutra, y dorado − plateado muestra además cuánto tiendes a
   // puntuar por encima (o por debajo) del medio. El ancho de la campana
@@ -1666,7 +1673,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
   // tus ratings: el plateado queda con la misma varianza que el dorado
   // (~3.6 en escala 1-10; un poco menos por el tope en 10, ~2% de las pelis).
   const PROJECTED_RATING_SPREAD = 1;
-  const PROJECTED_RATING_CENTER = 2.5;
+  const PROJECTED_RATING_CENTER = 2.75;
   const projectedRating = useCallback(
     (elo) => {
       if (!eloRatingStats) return null;
@@ -1698,7 +1705,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
       const z = probit(percentile);
       const raw =
         (PROJECTED_RATING_CENTER + z * stdRating * PROJECTED_RATING_SPREAD) * 2;
-      const clamped = Math.max(0.1, Math.min(10, raw));
+      const clamped = Math.max(SILVER_MIN, Math.min(SILVER_MAX, raw));
       return Math.round(clamped * 10) / 10;
     },
     [eloRatingStats]
@@ -2147,10 +2154,13 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
         return gold >= duelGoldMin && gold <= duelGoldMax;
       });
     }
-    if (!isWL && !isRW && (duelSilverMin > 0 || duelSilverMax < 10)) {
+    if (!isWL && !isRW && (duelSilverMin > 1 || duelSilverMax < 10)) {
       pool = pool.filter((m) => {
         const silver = projectedRating(m.elo);
-        return silver != null && silver >= duelSilverMin && silver <= duelSilverMax;
+        // Por tramo, como el dorado: ★6 incluye plateados 5.5-6.4.
+        if (silver == null) return false;
+        const b = silverBucket(silver);
+        return b >= duelSilverMin && b <= duelSilverMax;
       });
     }
     return pool;
@@ -2906,7 +2916,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
     (duelYearMax != null && duelYearMax < decadeBounds[1]) ||
     duelYearExact ||
     (!isWL &&
-      (duelGoldMin > 1 || duelGoldMax < 10 || duelSilverMin > 0 || duelSilverMax < 10));
+      (duelGoldMin > 1 || duelGoldMax < 10 || duelSilverMin > 1 || duelSilverMax < 10));
 
   const hasActiveModes =
     quickMode ||
@@ -2951,7 +2961,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
       setDuelYearExact("");
       setDuelGoldMin(1);
       setDuelGoldMax(10);
-      setDuelSilverMin(0);
+      setDuelSilverMin(1);
       setDuelSilverMax(10);
       pendingChampionRef.current = movieId;
       setResult(null);
@@ -3625,7 +3635,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                         ★ {duelSilverMin} — ★ {duelSilverMax}
                       </span>
                       <DualRangeSlider
-                        min={0}
+                        min={1}
                         max={10}
                         step={1}
                         valueMin={duelSilverMin}
@@ -3741,7 +3751,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                           setDuelYearExact("");
                           setDuelGoldMin(1);
                           setDuelGoldMax(10);
-                          setDuelSilverMin(0);
+                          setDuelSilverMin(1);
                           setDuelSilverMax(10);
                           setPair(null);
                         }}
