@@ -188,21 +188,17 @@ const SEED_MOVIES = [["Four Rooms",1995,2,1,"Robert Rodriguez","Comedy","75aHn1N
 // el tramo de plateado que redondea a N: 0.5-1.4 es un 1, 5.5-6.4 es un 6,
 // 9.5-10.5 es un 10. Así cada nota queda en el centro de su tramo y el
 // centro de toda la escala es 5.5, igual que el de los dorados (1 a 10).
-// La diferencia es 0 si el plateado cae dentro del tramo de tu nota y, si
-// no, cuánto se sale del tramo (positivo = el dorado queda por encima).
-// Ej.: dorado 6 y plateado 6.3 -> 0; plateado 6.8 -> -0.4 (se pasa 0.4 del
-// 6.4); plateado 4.9 -> +0.6 (le falta 0.6 para llegar a 5.5).
+// La diferencia es la resta directa dorado − plateado (positivo = el dorado
+// queda por encima). Ej.: dorado 6 y plateado 6.3 -> -0.3; plateado 6.8 ->
+// -0.8; plateado 4.9 -> +1.1. En pantalla se muestra con el signo al revés
+// (plateado − dorado, ver RatingDiff).
 const SILVER_MIN = 0.5;
 const SILVER_MAX = 10.5;
 function silverBucket(silver) {
   return Math.max(1, Math.min(10, Math.floor(silver + 0.5 + 1e-9)));
 }
 function goldSilverDiff(gold, silver) {
-  const top = gold >= 10 ? SILVER_MAX : Math.round((gold + 0.4) * 10) / 10;
-  const bottom = Math.round((gold - 0.5) * 10) / 10;
-  if (silver > top) return Math.round((top - silver) * 10) / 10;
-  if (silver < bottom) return Math.round((bottom - silver) * 10) / 10;
-  return 0;
+  return Math.round((gold - silver) * 10) / 10;
 }
 
 function probit(p) {
@@ -5782,8 +5778,8 @@ function SummaryList({ items, render, onDuel }) {
 }
 
 function RatingDiff({ gold, silver, diff }) {
-  // El prop diff llega como goldSilverDiff(gold, silver) (0 si el plateado
-  // cae dentro del tramo de la nota dorada); lo mostramos y coloreamos al
+  // El prop diff llega como goldSilverDiff(gold, silver) (dorado −
+  // plateado); lo mostramos y coloreamos al
   // revés (silver - gold), así el signo del número siempre coincide con
   // el color: positivo/plateado más alto => amarillo, negativo/dorado más
   // alto => rojo — igual que el resto de los badges de la app (elo, etc.).
