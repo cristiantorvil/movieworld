@@ -1109,7 +1109,8 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
     (async () => {
       try {
         const res = await window.storage.get(SYNC_URL_KEY, false);
-        if (res && res.value) {
+        // Una URL guardada de cuando el backend era Apps Script ya no sirve.
+        if (res && res.value && !/script\.google\.com/.test(res.value)) {
           setSyncUrl(res.value);
           setSyncUrlInput(res.value);
         }
@@ -1870,6 +1871,15 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
               movies.filter((m) => !m.tmdbId).map((m) => [m.title, m.id])
             );
             const converted = data.snapshots
+              // Formato compacto del backend: f = [id, puesto, elo, id, puesto, elo, …]
+              .map((snap) => {
+                if (!snap.f) return snap;
+                const entries = [];
+                for (let i = 0; i < snap.f.length; i += 3) {
+                  entries.push({ tmdbId: snap.f[i], rank: snap.f[i + 1], elo: snap.f[i + 2] });
+                }
+                return { t: snap.t, entries };
+              })
               .map((snap) => ({
                 t: snap.t,
                 ranks: snap.entries

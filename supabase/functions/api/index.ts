@@ -80,7 +80,7 @@ async function post(d: any, allowCreate: boolean): Promise<unknown> {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   try {
-    if (!(await autorizado(str(req.headers.get("x-app-token"))))) {
+    if (!(await autorizado(decodeURIComponent(str(req.headers.get("x-app-token")))))) {
       return json({ ok: false, error: "unauthorized", msg: "Clave de acceso inválida o ausente." });
     }
     const p = Object.fromEntries(new URL(req.url).searchParams);
