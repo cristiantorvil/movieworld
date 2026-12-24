@@ -39,7 +39,7 @@ label>input,label>select{color:var(--ink);margin-top:3px}
 #bars.sel button[aria-pressed=false] .b{opacity:.4}
 .key b{color:var(--gold)}
 .filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:16px}
-.pair{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.pair{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:6px}.pair button{padding:0}
 main{display:grid;grid-template-columns:minmax(0,370px) minmax(0,1fr);gap:24px;align-items:start}
 .bar{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px;flex-wrap:wrap}
 #list{max-height:calc(100vh - 90px);overflow-y:auto;border-top:1px solid var(--line)}
@@ -64,8 +64,8 @@ summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weig
 .cand .g{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
 .cand .g>:last-child{grid-column:1/-1}
 .cand .h{display:flex;gap:10px;align-items:center;justify-content:space-between}
-.cand .h label{display:flex;gap:10px;align-items:center;color:var(--ink);font-size:16px;min-height:44px}
-.cand input[type=checkbox]{width:22px;height:22px;margin:0;accent-color:var(--gold);flex:none}
+.cand .g+.err,.cand .g+.warn{margin-top:8px}
+.cand .main{flex:1}
 .quote{white-space:pre-line;font-size:15px;margin-top:8px;overflow-wrap:anywhere}
 a{color:var(--gold)}
 #toast{position:fixed;inset:auto 16px 16px;margin:auto;max-width:460px;background:var(--ink);color:#14151a;border-radius:10px;padding:8px 8px 8px 16px;display:flex;justify-content:space-between;align-items:center;gap:12px;z-index:5}
@@ -77,9 +77,10 @@ a{color:var(--gold)}
   <div class="top"><div><h1>Influencias</h1><p class="mut" id="sum">Cargando la base…</p></div>
 </div>
   <div id="bars" role="group" aria-label="Directores por década"></div>
-  <p class="mut key">Directores según la década de su película más antigua. En <b>dorado</b>, los que ya tienen influencias recibidas. Toca una década para filtrar.</p>
+  <p class="mut key">Directores según el año de su película más antigua. En <b>dorado</b>, los que ya tienen influencias recibidas. <span id="keyT"></span></p>
+  <button id="decs" hidden style="margin-bottom:12px">Volver a las décadas</button>
   <div class="filters">
-    <div><label for="fFrom">Años, desde y hasta</label><div class="pair" style="margin-top:3px"><input id="fFrom" type="number" placeholder="1960" aria-label="Desde el año"><input id="fTo" type="number" placeholder="1969" aria-label="Hasta el año"></div></div>
+    <div><label for="fYear">Año de su primera película</label><div class="pair" style="margin-top:3px"><button id="yPrev" aria-label="Año anterior">‹</button><input id="fYear" type="number" inputmode="numeric" placeholder="Todos"><button id="yNext" aria-label="Año siguiente">›</button></div></div>
     <label>País<select id="fCountry"><option value="">Todos</option></select></label>
     <label>Influencias<select id="fState"><option value="">Todos</option><option value="none">Sin ninguna recibida</option><option value="ready">Con consolidado y sin cargar</option><option value="room">Con cupos libres</option><option value="full">Sin cupos libres</option></select></label>
     <label>Nombre o movimiento<input id="fText" type="search" placeholder="New Wave" autocomplete="off"></label>
@@ -92,7 +93,7 @@ a{color:var(--gold)}
     <div id="list"></div>
   </section>
   <section id="detail" aria-label="Director">
-    <div class="panel" id="empty"><h2>Elige un director</h2><p class="mut" style="margin-top:8px">Verás sus películas, sus influencias y su consolidado. Desde ahí Claude puede extraer relaciones del texto o buscar nuevas en la web. Nada se guarda sin que lo apruebes.</p></div>
+    <div class="panel" id="empty"><h2>Elige un director</h2><p class="mut" style="margin-top:8px">Verás sus películas, sus influencias y su consolidado. Desde ahí Claude puede extraer relaciones del texto o buscar nuevas en la web. Ninguna influencia se guarda sin que la apruebes.</p></div>
     <div id="dir" hidden>
       <div class="panel"><h2 id="dName"></h2><p class="mut" id="dMeta" style="margin:6px 0 14px"></p>
         <details id="mvW" open><summary id="mvT"></summary><ul id="mvL"></ul></details>
@@ -101,11 +102,11 @@ a{color:var(--gold)}
         <textarea id="text" aria-label="Consolidado" placeholder="Citas, fuentes y películas de este director"></textarea>
         <div class="acts"><button id="save">Guardar consolidado</button><button class="main" id="extract">Extraer con Claude</button><button class="main" id="research" hidden>Investigar en la web</button><button id="stop" hidden>Detener</button><button id="manual">Agregar a mano</button></div>
         <p class="msg" id="msg" aria-live="polite"></p>
-        <p class="mut">Claude usa los límites de tu plan. Investigar gasta más que extraer.</p></div>
+        <p class="mut">Claude usa los límites de tu plan. Investigar gasta más que extraer. Lo que encuentra al investigar se agrega solo al consolidado, en el bloque de cada director. Si no encuentra nada y está vacío, queda en "n/a".</p></div>
     </div>
-    <div class="panel" id="cands" hidden><div class="bar"><h3 id="cT" style="margin:0"></h3><button id="drop">Descartar todas</button></div>
-      <div id="cL"></div>
-      <div class="acts"><button class="main" id="saveC"></button><button id="toText" hidden>Sumar hallazgos al consolidado</button></div><p class="msg" id="cMsg" aria-live="polite"></p></div>
+    <div class="panel" id="cands" hidden><div class="bar"><h3 id="cT" style="margin:0"></h3><button id="drop">Cerrar lista</button></div>
+      <button id="toText" hidden style="width:100%"></button><p class="msg" id="cMsg" aria-live="polite"></p>
+      <div id="cL"></div></div>
   </section>
 </main>
 <div id="toast" role="status" hidden><span></span><button>Deshacer</button></div>

@@ -146,7 +146,8 @@
   .mv img, .mv .no { display: block; width: 100%; aspect-ratio: 2/3; object-fit: cover; border-radius: 6px; background: rgba(255,255,255,.07); margin-bottom: 4px; }
   .mv span { opacity: .7; }
   .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
-  .filters .pair { display: flex; gap: 6px; }
+  .filters .year { display: flex; gap: 6px; }
+  .filters .year input { min-width: 0; flex: 1; }
   .filters input, .filters select { padding: 8px 10px; font-size: 13px; }
   .filters input[type="number"] {
     width: 100%; min-width: 0; background: var(--card); border: 1px solid var(--card-border);
@@ -197,14 +198,11 @@
       <h2>Explorar directores</h2>
       <div class="filters">
         <div>
-          <label for="fDecade">Década de su primera película</label>
-          <select id="fDecade"><option value="">Todas</option></select>
-        </div>
-        <div>
-          <label for="fFrom">Año de su primera película</label>
-          <div class="pair">
-            <input type="number" id="fFrom" placeholder="1960" aria-label="Desde el año" />
-            <input type="number" id="fTo" placeholder="1969" aria-label="Hasta el año" />
+          <label for="fYear">Año de su primera película</label>
+          <div class="year">
+            <button class="btn small ghost" id="yPrev" type="button" aria-label="Año anterior">‹</button>
+            <input type="number" id="fYear" inputmode="numeric" placeholder="Todos" />
+            <button class="btn small ghost" id="yNext" type="button" aria-label="Año siguiente">›</button>
           </div>
         </div>
         <div>
@@ -401,7 +399,7 @@ import {
   var EX_PAGE = 60;
   var directors = [];
   var exLimit = EX_PAGE;
-  var FILTER_IDS = ["fDecade", "fFrom", "fTo", "fCountry", "fState", "fText", "fSort"];
+  var FILTER_IDS = ["fYear", "fCountry", "fState", "fText", "fSort"];
 
   function plain(s) {
     return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -414,13 +412,11 @@ import {
   getJson({ action: "directorsList" }).then(function (d) {
     if (!d.ok || !Array.isArray(d.directors)) throw new Error(d.error || "el backend publicado todavía no tiene directorsList");
     directors = d.directors;
-    var countries = {}, decades = {};
+    var countries = {};
     directors.forEach(function (x) {
       countriesOf(x).forEach(function (c) { countries[c] = true; });
-      if (x.years.length) decades[Math.floor(x.years[0] / 10) * 10] = true;
     });
     Object.keys(countries).sort().forEach(function (c) { $("fCountry").add(new Option(c, c)); });
-    Object.keys(decades).sort().forEach(function (y) { $("fDecade").add(new Option(y + "s", y)); });
     renderExplorer();
   }).catch(function (err) {
     $("exCount").textContent = "No se pudo cargar la lista: " + err.message;
@@ -428,9 +424,8 @@ import {
 
   function filteredDirectors() {
     var country = $("fCountry").value, state = $("fState").value;
-    var from = Number($("fFrom").value) || 0, to = Number($("fTo").value) || Infinity;
+    var year = Number($("fYear").value) || 0;
     var text = plain($("fText").value.trim());
-    var byYear = from > 0 || to < Infinity;
     var sort = $("fSort").value;
     var firstYear = function (d) { return d.years.length ? d.years[0] : Infinity; };
     var cmp = {
@@ -442,7 +437,7 @@ import {
     }[sort];
     return directors.filter(function (d) {
       // El año de un director es el de su película más antigua en el catálogo.
-      if (byYear && !(d.years[0] >= from && d.years[0] <= to)) return false;
+      if (year && d.years[0] !== year) return false;
       if (country && countriesOf(d).indexOf(country) === -1) return false;
       if (state === "none" && d.in > 0) return false;
       if (state === "ready" && (d.in > 0 || !d.hasDetail)) return false;
@@ -487,17 +482,22 @@ import {
 
   FILTER_IDS.forEach(function (id) {
     $(id).addEventListener("input", function () {
-      if (id === "fDecade") {
-        var y = Number($("fDecade").value);
-        $("fFrom").value = y || "";
-        $("fTo").value = y ? y + 9 : "";
-      } else if (id === "fFrom" || id === "fTo") {
-        $("fDecade").value = "";
-      }
       exLimit = EX_PAGE;
       renderExplorer();
     });
   });
+  // Pasa al año anterior o siguiente que tenga directores; sin año elegido parte por el más nuevo.
+  function stepYear(by) {
+    var y = Number($("fYear").value), l = directors.filter(function (d) {
+      return d.years.length && (!y || (by < 0 ? d.years[0] < y : d.years[0] > y));
+    }).map(function (d) { return d.years[0]; }).sort(function (a, b) { return a - b; });
+    if (!l.length) return;
+    $("fYear").value = !y || by < 0 ? l[l.length - 1] : l[0];
+    exLimit = EX_PAGE;
+    renderExplorer();
+  }
+  $("yPrev").onclick = function () { stepYear(-1); };
+  $("yNext").onclick = function () { stepYear(1); };
   $("exClear").onclick = function () {
     FILTER_IDS.forEach(function (id) {
       var el = $(id);

@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
 const plain = s => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
 const low = s => String(s ?? "").trim().toLowerCase();
-const FILTERS = ["fFrom", "fTo", "fCountry", "fState", "fText", "fSort"];
+const FILTERS = ["fYear", "fCountry", "fState", "fText", "fSort"];
 const PAGE = 60;
 const HIERARCHY = ["Narrative influence", "Technical influence", "General influence", "Formative director", "Specific reference", "Favorite movie", "Conscious rejection", "Critical analysis"];
 
@@ -28,7 +28,7 @@ async function q(query) {
   return JSON.parse(m[2]);
 }
 const DIRS = `select d.id, d.name, coalesce(d.country, '') as country, coalesce(d.movement, '') as movement, s.max_relations::int as max,
-  coalesce(d.detail, '') <> '' as has, coalesce(y.years, '{}') as years
+  coalesce(d.detail, '') <> '' as has, d.detail_unavailable as nd, coalesce(y.years, '{}') as years
   from directors d join director_stats s on s.id = d.id
   left join (select md.director_id, array_agg(distinct m.year order by m.year) as years from movie_directors md
     join movies m on m.id = md.movie_id where m.year > 1800 group by 1) y on y.director_id = d.id
@@ -38,6 +38,8 @@ const RELS = `select r.id, t.name as target_director, coalesce(r.target_movie, '
   coalesce(y.name, '') as type, r.origin, coalesce(r.evidence, '') as evidence, coalesce(r.url, '') as url
   from relations r join directors t on t.id = r.target_director_id join directors s on s.id = r.source_director_id
   left join relation_types y on y.id = r.type_id`;
+// "n/a" en el consolidado: se buscó y no hay información (columna detail_unavailable).
+const isNa = v => /^\s*n\/?a\s*$/i.test(v);
 const toDir = d => { has[d.id] = d.has; return {...d, id: String(d.id)} };
 async function loadRels() { rels = (await q(RELS)).map(r => ({...r, id: String(r.id)})); indexRels() }
 async function loadDirs() { has = {}; base = (await q(DIRS)).map(toDir); index() }
@@ -59,9 +61,9 @@ const countries = d => d.country.split(",").map(c => c.trim()).filter(Boolean);
 
 // ── Explorador ──
 function pass(d, skipYear) {
-  const from = +$("fFrom").value || 0, to = +$("fTo").value || Infinity, st = $("fState").value, t = plain($("fText").value);
+  const year = +$("fYear").value, st = $("fState").value, t = plain($("fText").value);
   // El año de un director es el de su película más antigua en el catálogo.
-  if (!skipYear && (from || to < Infinity) && !(d.years[0] >= from && d.years[0] <= to)) return false;
+  if (!skipYear && year && d.years[0] !== year) return false;
   if ($("fCountry").value && !countries(d).includes($("fCountry").value)) return false;
   if (st === "none" && got(d).length) return false;
   if (st === "ready" && (got(d).length || !has[d.id])) return false;
@@ -69,34 +71,44 @@ function pass(d, skipYear) {
   if (st === "full" && room(d) > 0) return false;
   return !t || plain(d.name + " " + d.movement).includes(t);
 }
+// El gráfico parte por décadas; al tocar una se abre en sus diez años, y ahí se elige el año.
+let dec = 0;
 function drawBars() {
-  const by = new Map();
+  const y0 = +$("fYear").value; if (y0 > 999) dec = Math.floor(y0 / 10) * 10;
+  const by = new Map(), step = dec ? 1 : 10;
   for (const d of dirs.values()) if (d.years.length && pass(d, true)) {
-      const y = Math.floor(d.years[0] / 10) * 10, b = by.get(y) || [0, 0]; b[0]++; if (got(d).length) b[1]++; by.set(y, b);
+      const y = Math.floor(d.years[0] / step) * step, b = by.get(y) || [0, 0]; b[0]++; if (got(d).length) b[1]++; by.set(y, b);
     }
-  const all = [...dirs.values()].flatMap(d => d.years.slice(0, 1));
+  const all = firstYears();
   if (!all.length) return;
-  const lo = Math.floor(all.reduce((a, b) => Math.min(a, b)) / 10) * 10, hi = all.reduce((a, b) => Math.max(a, b));
-  const max = Math.max(1, ...[...by.values()].map(b => b[0])), sel = +$("fTo").value - 9 === +$("fFrom").value ? +$("fFrom").value : 0;
-  let h = "";
-  for (let y = lo; y <= hi; y += 10) {
-    const [n, g] = by.get(y) || [0, 0];
-    h += `<button data-y="${y}" aria-pressed="${y === sel}" aria-label="Década de ${y}: ${n} directores, ${g} con influencias"><span class="n">${n}</span><span class="b" style="height:${n ? Math.max(1.5, n / max * 78) : 0}%"><i style="height:${n ? g / n * 100 : 0}%"></i></span><span class="d"><span>${Math.floor(y / 100)}</span>${String(y).slice(2)}</span></button>`;
-  }
-  $("bars").innerHTML = h;
-  $("bars").classList.toggle("sel", !!sel);
+  const lo = dec || Math.floor(all[0] / 10) * 10, hi = dec ? dec + 9 : all.at(-1), bars = [];
+  for (let y = lo; y <= hi; y += step) bars.push([y, ...by.get(y) || [0, 0]]);
+  const max = Math.max(1, ...bars.map(b => b[1]));
+  $("bars").innerHTML = bars.map(([y, n, g]) => `<button data-y="${y}" ${dec ? `aria-pressed="${y === y0}"` : ""} aria-label="${dec ? "Año" : "Década de"} ${y}: ${n} directores, ${g} con influencias"><span class="n">${n}</span><span class="b" style="height:${n ? Math.max(1.5, n / max * 78) : 0}%"><i style="height:${n ? g / n * 100 : 0}%"></i></span><span class="d"><span>${Math.floor(y / 100)}</span>${String(y).slice(2)}</span></button>`).join("");
+  $("bars").classList.toggle("sel", !!dec && y0 >= dec && y0 <= dec + 9);
+  $("bars").setAttribute("aria-label", dec ? `Directores por año, de ${dec} a ${dec + 9}` : "Directores por década");
+  $("decs").hidden = !dec;
+  $("keyT").textContent = dec ? "Toca un año para filtrar." : "Toca una década para ver sus años.";
+}
+const firstYears = () => [...new Set([...dirs.values()].filter(d => d.years.length).map(d => d.years[0]))].sort((a, b) => a - b);
+// Pasa al año anterior o siguiente que tenga directores; sin año elegido parte por el más nuevo.
+function stepYear(by) {
+  const l = firstYears(), y = +$("fYear").value;
+  $("fYear").value = (!y ? l.at(-1) : by < 0 ? l.findLast(x => x < y) : l.find(x => x > y)) ?? y; refilter();
 }
 function drawList() {
-  const first = d => d.years[0] || 9999;
+  const first = d => d.years[0] || 9999, waiting = new Map();
+  for (const c of cands) if (!c.done && c.owner != null) waiting.set(+c.owner, (waiting.get(+c.owner) || 0) + 1);
   const cmp = {room: (a, b) => room(b) - room(a), year: (a, b) => first(a) - first(b), in: (a, b) => got(b).length - got(a).length, out: (a, b) => gave(b).length - gave(a).length, name: () => 0}[$("fSort").value];
   const f = [...dirs.values()].filter(d => pass(d)).sort((a, b) => cmp(a, b) || a.name.localeCompare(b.name));
   $("count").textContent = f.length.toLocaleString("es-CL") + (f.length === 1 ? " director" : " directores");
   $("list").innerHTML = f.slice(0, limit).map(d => {
     const y = d.years, span = y.length ? y[0] === y.at(-1) ? y[0] : y[0] + "–" + y.at(-1) : "sin año";
-    return `<button class="row" data-id="${esc(d.id)}" aria-current="${cur?.id === d.id}"><strong>${esc(d.name)}</strong><span class="mut">${esc([span, d.country, has[d.id] ? "con consolidado" : ""].filter(Boolean).join(" · "))}</span><span class="r">${got(d).length} recibidas<br><span class="mut">${Math.max(0, room(d))} libres</span></span></button>`;
+    return `<button class="row" data-id="${esc(d.id)}" aria-current="${cur?.id === d.id}"><strong>${esc(d.name)}</strong><span class="mut">${esc([span, d.country, has[d.id] ? "con consolidado" : d.nd ? "sin información" : "", waiting.has(+d.id) ? `${waiting.get(+d.id)} por revisar` : ""].filter(Boolean).join(" · "))}</span><span class="r">${got(d).length} recibidas<br><span class="mut">${Math.max(0, room(d))} libres</span></span></button>`;
   }).join("") + (f.length > limit ? `<button id="more" style="margin:10px 0">Ver más (${f.length - limit})</button>` : "") + (f.length ? "" : `<p class="mut" style="padding:16px 8px">Ningún director calza con estos filtros.</p>`);
 }
 function draw() {
+  askLabel();
   if (!ready) return;
   const top = $("list").scrollTop;
   drawBars(); drawList(); $("list").scrollTop = top;
@@ -138,36 +150,43 @@ async function open(d, scroll = true) {
   cur = d; saved = "";
   $("empty").hidden = true; $("dir").hidden = false;
   $("dName").textContent = d.name;
-  drawRels(); drawList(); loadMovies(d);
+  $("cMsg").textContent = "";
+  askLabel(); drawRels(); drawList(); drawCands(); loadMovies(d);
   $("text").disabled = true; $("text").value = "";
   if (!ctl) say("Leyendo el consolidado…");
   if (scroll) $("detail").scrollIntoView({behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth"});
   try {
-    const [row] = await q(`select coalesce(detail, '') as detail from directors where id = ${+d.id}`);
+    const [row] = await q(`select coalesce(detail, '') as detail, detail_unavailable as nd from directors where id = ${+d.id}`);
     if (cur !== d) return;
-    saved = String(row?.detail ?? "");
+    saved = String(row?.detail || (row?.nd ? "n/a" : ""));
     $("text").disabled = false;
     $("text").value = drafts[d.id] ?? saved;
     if (!ctl) say(d.id in drafts ? "Recuperé un borrador que no habías guardado." : "", "warn");
+    tally();
   } catch (e) {
     if (cur === d) say("No pude leer el consolidado. Vuelve a elegir al director para reintentar.", "err");
   }
 }
 const why = e => e?.code === "sql" ? "la base no aceptó el cambio" : e?.code === "not_granted" ? "falta el permiso para usar Supabase" : "no hay conexión con la base";
-$("save").onclick = async () => {
+async function saveText() {
   const d = cur, v = $("text").value;
-  if ($("text").disabled) return;
-  if (v.length > 100000) return say("El consolidado supera los 100.000 caracteres. Acórtalo antes de guardar.", "err");
-  $("save").disabled = true;
+  if ($("text").disabled) return false;
+  if (v.length > 100000) { say("El consolidado supera los 100.000 caracteres. Acórtalo antes de guardar.", "err"); return false }
+  $("save").disabled = $("toText").disabled = true;
+  let ok = false;
   try {
-    const na = /^\s*n\/?a\s*$/i.test(v);
+    const na = isNa(v);
     const r = await q(`update directors set detail = ${na || !v.trim() ? "null" : lit(v)}, detail_unavailable = ${na} where id = ${+d.id} returning id`);
     if (!r.length) throw {code: "sql"};
-    has[d.id] = !na && !!v.trim();
-    if (cur === d) { saved = v; keepDraft(); say("Consolidado guardado.", "ok") }
+    has[d.id] = !na && !!v.trim(); d.nd = na; ok = true;
+    if ($("text").value === v && cur === d) { saved = v; keepDraft(); say("Consolidado guardado.", "ok") }
+    else if (drafts[d.id] === v) { delete drafts[d.id]; try { localStorage.setItem("drafts", JSON.stringify(drafts)) } catch {} }
   } catch (e) { say("No se guardó: " + why(e) + ".", "err") }
-  $("save").disabled = false;
-};
+  $("save").disabled = $("toText").disabled = false;
+  return ok;
+}
+// Con el cuadro vacío y hallazgos a la vista, guardar significa guardar los hallazgos.
+$("save").onclick = () => (!$("text").value.trim() || isNa($("text").value)) && findings().length ? saveFindings() : saveText();
 async function remove(id) {
   const r = rels.find(r => r.id === id);
   if (!r) return;
@@ -212,6 +231,7 @@ function resolve(name, dir, id) {
 }
 const key = (r, t, s) => [low(r.target_director), t ? "id" + t : low(r.target_movie), low(r.source_director), s ? "id" + s : low(r.source_movie)].join("|");
 function check(c) {
+  if (c.done) return;
   const e = [], w = [], T = byName.get(low(c.target_director)), S = byName.get(low(c.source_director));
   if (!c.target_director.trim()) e.push("Falta quién recibe la influencia.");
   if (!c.source_director.trim()) e.push("Falta quién influye.");
@@ -230,7 +250,7 @@ function check(c) {
   const k = key(c, c.t.id, c.s.id), type = normType(c.type);
   const dup = got({name: c.target_director}).find(r => key(r, r.target_movie_id, r.source_movie_id) === k);
   if (dup) (dup.type === type ? e : w).push(dup.type === type ? "Ya está cargada." : `Ya existe con el tipo "${dup.type || "sin tipo"}".`);
-  if (cands.some(o => o !== c && o.n < c.n && o.t && key(o, o.t.id, o.s.id) === k && normType(o.type) === type)) e.push("Está repetida en esta lista.");
+  if (cands.some(o => o !== c && o.owner === c.owner && o.n < c.n && o.t && key(o, o.t.id, o.s.id) === k && normType(o.type) === type)) e.push("Está repetida en esta lista.");
   if (c.origin === "web" && !c.sure) w.push("La fuente no aparece entre los resultados de la búsqueda: revísala.");
   for (const f of c.inferred) w.push(`"${c[f]}" la propuso Claude: la fuente no la declara.`);
   if (c.flag) w.push(`Duda: ${c.flag}`);
@@ -238,50 +258,57 @@ function check(c) {
 }
 const pointsOf = i => (Array.isArray(i.points) ? i.points : i.evidence ? [{text: i.evidence, url: i.url}] : [])
   .map(p => ({text: String(p?.text || "").trim(), source: String(p?.source || "").trim(), url: String(p?.url || "").trim()})).filter(p => p.text || p.source);
-function addCands(items, origin, director) {
+// Cada director tiene su propia lista: las de otros siguen guardadas y vuelven al abrirlos.
+const mine = c => !!cur && (c.owner == null || +c.owner === +cur.id);
+function addCands(items, origin, d) {
   for (const i of items) {
-    const c = {n: ++seq, origin, sure: !!i.sure, points: pointsOf(i), flag: String(i.flag || "").trim()};
+    const c = {n: ++seq, owner: d.id, origin, sure: !!i.sure, points: pointsOf(i), flag: String(i.flag || "").trim()};
     c.evidence = c.points.map(p => [p.text, p.source].filter(Boolean).join(" — ")).join("\n"); c.url = c.points.find(p => p.url)?.url || "";
     for (const f of ["target_director", "target_movie", "source_director", "source_movie"]) c[f] = String(i[f] || "").trim();
-    c.target_director ||= director; c.type = normType(i.type);
+    c.target_director ||= d.name; c.type = normType(i.type);
     c.inferred = ["source_movie", "target_movie"].filter(f => c[f] && Array.isArray(i.inferred) && i.inferred.includes(f));
-    cands.push(c); check(c); c.on = !c.e.length && !c.w.length;
+    cands.push(c); check(c);
   }
-  drawCands();
+  drawCands(); drawList();
 }
 const FIELDS = [["source_director", "Influye", "dirs"], ["target_director", "Recibe", "dirs"], ["source_movie", "Película que influye", "movs"], ["target_movie", "Película donde se ve", "movs"]];
 function candHtml(c) {
   const pick = (r, f) => r.state === "many" ? `<label>¿Cuál "${esc(c[f])}"?<select data-pick="${f}"><option value="">Elegir</option>${r.list.map(m => `<option value="${esc(m.id)}">${esc(`${m.title} (${m.year}), ${m.director}`)}</option>`).join("")}</select></label>` : "";
-  return `<div class="h"><label><input type="checkbox" data-on ${c.on ? "checked" : ""} ${c.e.length ? "disabled" : ""}>${esc(c.source_director || "¿Quién?")} → ${esc(c.target_director || "¿A quién?")}</label><button data-rm>Quitar</button></div>
-${c.evidence ? `<p class="quote">${esc(c.evidence)}</p>` : ""}${link(c.url)}
+  const who = `${esc(c.source_director || "¿Quién?")} → ${esc(c.target_director || "¿A quién?")}`;
+  const quote = `${c.evidence ? `<p class="quote">${esc(c.evidence)}</p>` : ""}${link(c.url)}`;
+  if (c.done) return `<div class="h"><strong>${who}</strong><button data-undo ${c.busy ? "disabled" : ""}>Deshacer</button></div><p>${esc(c.source_movie || "sin película")} → ${esc(c.target_movie || "sin película")}</p><p class="type">${esc(c.type)}</p>${quote}<p class="ok">Influencia guardada.</p>${c.msg ? `<p class="err">${esc(c.msg)}</p>` : ""}`;
+  return `<div class="h"><strong>${who}</strong><button data-rm>Quitar</button></div>
+${quote}
 <div class="g">${FIELDS.map(([f, l, d]) => `<label>${l}<input id="c${c.n}-${f}" data-f="${f}" list="${d}" value="${esc(c[f])}" autocomplete="off"></label>`).join("")}<label>Tipo<select id="c${c.n}-type" data-f="type"><option value="">Elegir tipo</option>${types.map(t => `<option ${t.type === c.type ? "selected" : ""}>${esc(t.type)}</option>`).join("")}</select></label></div>
 ${pick(c.s, "source_movie")}${pick(c.t, "target_movie")}
-${c.e.map(x => `<p class="err">${esc(x)}</p>`).join("")}${c.w.map(x => `<p class="warn">${esc(x)}</p>`).join("")}${!c.e.length && !c.w.length ? `<p class="ok">Lista para guardar.</p>` : ""}
-${c.add.map(n => `<button data-add="${esc(n)}" style="margin-top:6px">Sumar a ${esc(n)} a tus directores</button>`).join(" ")}`;
+${c.e.map(x => `<p class="err">${esc(x)}</p>`).join("")}${c.w.map(x => `<p class="warn">${esc(x)}</p>`).join("")}${c.msg ? `<p class="err">${esc(c.msg)}</p>` : ""}
+<div class="acts">${c.add.map(n => `<button data-add="${esc(n)}">Sumar a ${esc(n)} a tus directores</button>`).join(" ")}<button class="main" id="c${c.n}-save" data-save ${c.e.length || c.busy ? "disabled" : ""}>${c.busy ? "Guardando…" : "Guardar influencia"}</button></div>`;
 }
 function drawCands() {
-  $("cands").hidden = !cands.length && !$("cMsg").textContent;
-  $("cL").innerHTML = cands.map(c => `<div class="cand" data-n="${c.n}">${candHtml(c)}</div>`).join("");
+  $("cands").hidden = !cands.some(mine) && !$("cMsg").textContent;
+  $("cL").innerHTML = cands.filter(mine).map(c => `<div class="cand" data-n="${c.n}">${candHtml(c)}</div>`).join("");
   tally();
 }
 function redrawCand(c) {
   const el = $("cL").querySelector(`[data-n="${c.n}"]`), id = document.activeElement?.id;
-  check(c); if (c.e.length) c.on = false;
+  check(c);
   el.innerHTML = candHtml(c); if (id && el.querySelector("#" + CSS.escape(id))) $(id).focus();
   tally();
 }
+const findings = () => cur ? cands.filter(c => mine(c) && c.origin === "web" && !c.noted && c.points.length && low(c.target_director) === low(cur.name)) : [];
 function tally() {
-  const n = cands.filter(c => c.on).length;
-  $("cT").textContent = `Por revisar (${cands.length})`;
-  $("saveC").textContent = n ? `Guardar ${n}` : "Guardar marcadas"; $("saveC").disabled = !n;
-  $("drop").hidden = !cands.length; $("saveC").hidden = !cands.length;
-  $("toText").hidden = !cands.some(c => c.origin === "web" && cur && low(c.target_director) === low(cur.name));
+  const n = cands.filter(c => mine(c) && !c.done).length, f = findings().length;
+  $("cT").textContent = `Por revisar (${n})`;
+  $("drop").hidden = !cands.some(mine);
+  $("toText").hidden = !f;
+  $("toText").textContent = f === 1 ? "Guardar el hallazgo en el consolidado" : `Guardar los ${f} hallazgos en el consolidado`;
+  // Una investigación cuesta: la lista sobrevive a una recarga.
+  try { localStorage.setItem("cands", JSON.stringify({seq, cands: cands.map(({t, s, e, w, add, busy, msg, ...c}) => c)})) } catch {}
 }
 const candOf = el => cands.find(c => c.n === +el.closest(".cand")?.dataset.n);
 $("cL").addEventListener("change", e => {
   const c = candOf(e.target), t = e.target;
   if (!c) return;
-  if ("on" in t.dataset) { c.on = t.checked; return tally() }
   if (t.dataset.pick) c[t.dataset.pick + "_id"] = t.value;
   else {
     c[t.dataset.f] = t.value; c.inferred = c.inferred.filter(f => f !== t.dataset.f);
@@ -301,7 +328,9 @@ const titled = m => (titles.get(low(m.title)) || []).length > 1 && m.year ? `${m
 $("cL").addEventListener("click", async e => {
   const c = candOf(e.target), b = e.target.closest("button");
   if (!c || !b) return;
-  if ("rm" in b.dataset) { cands = cands.filter(x => x !== c); return drawCands() }
+  if ("save" in b.dataset) return saveCand(c);
+  if ("undo" in b.dataset) return undoCand(c);
+  if ("rm" in b.dataset) { cands = cands.filter(x => x !== c); drawCands(); return drawList() }
   if (b.dataset.add) {
     b.disabled = true;
     const name = b.dataset.add;
@@ -312,35 +341,125 @@ $("cL").addEventListener("click", async e => {
     } catch (x) { b.disabled = false; $("cMsg").textContent = "No se agregó: " + why(x) + "."; $("cMsg").className = "msg err" }
   }
 });
-$("drop").onclick = () => { const old = cands; cands = []; $("cMsg").textContent = ""; drawCands(); toast("Lista descartada", () => { cands = old; drawCands() }) };
-$("manual").onclick = () => { addCands([{}], "manual", cur.name); $("cands").scrollIntoView({block: "end"}); $(`c${seq}-source_director`)?.focus() };
-$("saveC").onclick = async () => {
-  cands.forEach(check);
-  const sel = cands.filter(c => c.on && !c.e.length);
-  $("saveC").disabled = true;
+$("drop").onclick = () => { const old = cands.filter(mine); cands = cands.filter(c => !mine(c)); $("cMsg").textContent = ""; drawCands(); drawList(); toast("Lista cerrada", () => { cands = [...old, ...cands].sort((a, b) => a.n - b.n); drawCands(); drawList() }) };
+$("manual").onclick = () => { addCands([{}], "manual", cur); $(`c${seq}-source_director`)?.focus() };
+// Se guarda el título como está en el catálogo, sin el año que a veces agrega Claude.
+const titleOf = (r, name) => r.state === "ok" ? r.list[0].title : name;
+async function saveCand(c) {
+  check(c);
+  // Lo recién escrito se revisa antes de guardar; si algo falta, la ficha lo dice.
+  if (c.busy || c.done || c.e.length) return redrawCand(c);
+  c.busy = true; c.msg = ""; redrawCand(c);
   try {
-    const rows = sel.map(c => `(${[+byName.get(low(c.target_director)).id, lit(c.t.id), lit(c.target_movie), +byName.get(low(c.source_director)).id, lit(c.s.id), lit(c.source_movie), parseInt(normType(c.type)) || "null", lit([c.evidence, c.inferred.length && `[inferred: ${c.inferred.map(f => c[f]).join(", ")}]`].filter(Boolean).join("\n")), lit(c.url), lit(c.origin)]})`);
-    const n = (await q(`insert into relations (target_director_id, target_movie_id, target_movie, source_director_id, source_movie_id, source_movie, type_id, evidence, url, origin) values ${rows} on conflict do nothing returning id`)).length;
-    cands = cands.filter(c => !sel.includes(c));
-    const rep = sel.length - n;
-    $("cMsg").textContent = (n === 1 ? "Influencia guardada." : `${n} influencias guardadas.`) + (rep ? ` ${rep} ya ${rep === 1 ? "estaba" : "estaban"}.` : ""); $("cMsg").className = "msg ok";
-    await loadRels(); draw();
-  } catch (e) { $("cMsg").textContent = `No pude confirmar el guardado: ${why(e)}. Si reintentas, no se duplican.`; $("cMsg").className = "msg err" }
-  drawCands();
-};
-$("toText").onclick = () => {
-  if ($("text").disabled) return;
-  const l = cands.filter(c => c.origin === "web" && low(c.target_director) === low(cur.name));
-  const by = new Map(); for (const c of l) by.set(c.source_director, [...by.get(c.source_director) || [], c]);
-  // Formato de los consolidados: "N Director — Tipo(s)", y un punto por línea. Lo propuesto por Claude no se anota como declarado.
-  const t = [...by].map(([name, x]) => {
-    const rows = [...new Set(x.flatMap(c => c.points.map(p => `- ${!c.source_movie || c.inferred.includes("source_movie") ? "(general)" : c.source_movie} — ${[p.text, p.source || p.url].filter(Boolean).join(" — ")}${c.target_movie && !c.inferred.includes("target_movie") ? ` [${c.target_movie}]` : ""}`)))];
-    const has = new Set(x.map(c => c.type.replace(/^\d+-/, "")));
-    return {n: rows.length, text: `${rows.length} ${name} — ${HIERARCHY.filter(h => has.has(h)).join("/") || "[TIPO PENDIENTE ⚑]"}\n${rows.join("\n")}`};
-  }).sort((a, b) => b.n - a.n).map(b => b.text).join("\n\n");
-  $("text").value = ($("text").value.trimEnd() + "\n\n" + t).trim(); keepDraft();
-  say("Hallazgos agregados al final del texto. Falta guardar el consolidado.", "warn"); $("text").scrollIntoView({block: "center"});
-};
+    const row = [+byName.get(low(c.target_director)).id, lit(c.t.id), lit(titleOf(c.t, c.target_movie)), +byName.get(low(c.source_director)).id, lit(c.s.id), lit(titleOf(c.s, c.source_movie)), parseInt(normType(c.type)) || "null", lit([c.evidence, c.inferred.length && `[inferred: ${c.inferred.map(f => c[f]).join(", ")}]`].filter(Boolean).join("\n")), lit(c.url), lit(c.origin)];
+    const [n] = await q(`insert into relations (target_director_id, target_movie_id, target_movie, source_director_id, source_movie_id, source_movie, type_id, evidence, url, origin) values (${row}) on conflict do nothing returning id`);
+    if (n) c.done = +n.id;
+    await loadRels().catch(() => {});
+    if (!n) c.msg = "Esa influencia ya estaba cargada.";
+  } catch (e) { c.msg = `No pude confirmar el guardado: ${why(e)}. Si reintentas, no se duplica.` }
+  c.busy = false; draw(); cands.includes(c) && drawCands();
+}
+async function undoCand(c) {
+  if (c.busy) return;
+  c.busy = true; c.msg = ""; redrawCand(c);
+  try { await q(`delete from relations where id = ${+c.done} returning id`); c.done = 0; await loadRels().catch(() => {}) }
+  catch (e) { c.msg = `No se deshizo: ${why(e)}.` }
+  c.busy = false; cands.filter(o => !o.done).forEach(check); draw(); cands.includes(c) && drawCands();
+}
+// Formato de los consolidados: "N Director — Tipo(s)", y un punto por línea.
+const HEAD = /^([\s#*_]*)(\d+)(\s*⚑?\s+(?:—\s+)?)(\S.*?)(\s+—\s*)(.*)$/;
+const STOP = /^\s*(#|\[|---|={3}|(sources?|fuentes?|notas?|notes?|pendientes?|resumen|total)\b[^—]*:?\s*$)/i;
+const TYPE = String.raw`(?:\d\s*-\s*)?(?:Narrative|Technical|General|Formative|Specific|Favou?rite|Conscious|Critical)(?:\s+(?:influence|reference|director|movie|rejection|analysis))?`;
+const TYPES = new RegExp(`^(Tipo\\s+)?(${TYPE}(?:\\s*/\\s*${TYPE})*)`, "i");
+const word = t => t.replace(/^\d\s*-\s*/, "").slice(0, 4).toLowerCase();
+const rank = t => HIERARCHY.findIndex(h => word(h) === word(t));
+// Un encabezado es de este director si trae su nombre completo, o solo el apellido cuando no hay otro con ese apellido.
+function sameName(head, name) {
+  const h = plain(head.replace(/\(.*?\)|⚑/g, " ")), n = plain(name);
+  return h === n || (h.length > 3 && n.endsWith(" " + h) && [...dirs.values()].filter(d => plain(d.name) === h || plain(d.name).endsWith(" " + h)).length === 1);
+}
+function addTypes(rest, news) {
+  const m = rest.match(TYPES);
+  if (!m) return /^\[TIPO PENDIENTE/i.test(rest) && news.length ? `${news.join("/")}/${rest}` : null;
+  const sep = /\s\/\s/.test(m[2]) ? " / " : "/", l = m[2].split(/\s*\/\s*/), num = /^\d/.test(l[0]);
+  for (const t of news) {
+    if (l.some(o => word(o) === word(t))) continue;
+    const at = l.findIndex(o => rank(o) > rank(t)), full = num ? types.find(x => word(x.type) === word(t))?.type || t : t;
+    l.splice(at < 0 ? l.length : at, 0, full);
+  }
+  return (m[1] || "") + l.join(sep) + rest.slice(m[0].length);
+}
+// Devuelve el texto con los hallazgos dentro del bloque de cada director; quien no tenga bloque recibe uno nuevo. Nunca quita ni mueve líneas.
+function merge(text, l) {
+  const seen = plain(text), by = new Map(), fresh = [];
+  for (const c of l) by.set(c.source_director, [...by.get(c.source_director) || [], c]);
+  const lines = isNa(text) || !text.trim() ? [] : text.trimEnd().split("\n");
+  const isHead = x => { const m = x.match(HEAD); return m && (TYPES.test(m[6]) || /^\[TIPO/i.test(m[6]) || /(influence|director|movie|reference|rejection|analysis)\b/i.test(m[6])) ? m : null };
+  for (const [name, x] of by) {
+    // Lo propuesto por Claude no se anota como declarado.
+    const rows = [...new Set(x.flatMap(c => c.points.filter(p => !p.text || !seen.includes(plain(p.text))).map(p => `${!c.source_movie || c.inferred.includes("source_movie") ? "(general)" : c.source_movie} — ${[p.text, p.source || p.url].filter(Boolean).join(" — ")}${c.target_movie && !c.inferred.includes("target_movie") ? ` [${c.target_movie}]` : ""}${c.sure ? "" : " ⚑ unverified source"}`.replace(/\s*\n\s*/g, " "))))];
+    if (!rows.length) continue;
+    const has = new Set(x.map(c => c.type.replace(/^\d+-/, ""))), news = HIERARCHY.filter(h => has.has(h));
+    let at = -1, head;
+    for (let k = 0; k < lines.length && at < 0; k++) {
+      const m = isHead(lines[k]);
+      if (m && name && sameName(m[4], name)) { const t = addTypes(m[6], news); if (t !== null) { at = k; head = m[1] + (+m[2] + rows.length) + m[3] + m[4] + m[5] + t } }
+    }
+    if (at < 0) { fresh.push({n: rows.length, text: `${rows.length} ${name || "[DIRECTOR PENDIENTE ⚑]"} — ${news.join("/") || "[TIPO PENDIENTE ⚑]"}\n${rows.map(r => "- " + r).join("\n")}`}); continue }
+    const cr = lines[at].endsWith("\r") ? "\r" : "";
+    let end = at + 1, last = at, mark = null, bullet = false;
+    for (; end < lines.length && !isHead(lines[end]) && !STOP.test(lines[end]); end++) {
+      const b = lines[end].match(/^\s*[-•*–]\s+/);
+      if (b) { mark = b[0]; last = end; bullet = true }
+      else if (!lines[end].trim()) bullet = false;
+      else if (bullet || mark === null) last = end;
+    }
+    lines[at] = head;
+    lines.splice(last + 1, 0, ...rows.map(r => (mark ?? (last > at ? "" : "- ")) + r + cr));
+  }
+  if (!fresh.length) return lines.join("\n");
+  const add = fresh.sort((a, b) => b.n - a.n).map(b => b.text).join("\n\n");
+  // Los bloques nuevos van tras el último bloque, antes de una lista final de fuentes.
+  let k = lines.findLastIndex(isHead), end = lines.length;
+  if (k >= 0) { const z = lines.findIndex((x, n) => n > k && /^\s*(sources?|fuentes?)\b[^—]*:?\s*$/i.test(x)); if (z > 0) end = z }
+  return [lines.slice(0, end).join("\n").trimEnd(), add, lines.slice(end).join("\n")].filter(Boolean).join("\n\n");
+}
+async function append(d, l) {
+  const note = (t, c) => { if (cur === d) { $("cMsg").textContent = t; $("cMsg").className = "msg " + c; $("cands").hidden = false } else if (c === "err") say(`${d.name}: ${t}`, c) };
+  const show = (now, fix) => {
+    const old = cur === d ? saved : null;
+    if (drafts[d.id] !== undefined) drafts[d.id] = fix(drafts[d.id]);
+    if (cur === d && !$("text").disabled) { const v = $("text").value; saved = now; $("text").value = v === old ? now : fix(v); keepDraft() }
+    has[d.id] = !!now && !isNa(now); d.nd = isNa(now); drawList();
+  };
+  note("Guardando los hallazgos en el consolidado…", ""); $("save").disabled = $("toText").disabled = true;
+  try {
+    const [row] = await q(`select coalesce(detail, '') as detail, detail_unavailable as nd from directors where id = ${+d.id}`);
+    const full = merge(row.detail, l), news = full !== row.detail.trimEnd();
+    if (news) {
+      if (full.length > 100000) return note("El consolidado llegó a su máximo de 100.000 caracteres, así que no agregué los hallazgos.", "err");
+      // Si alguien lo cambió entre la lectura y esto, no se guarda nada encima.
+      const n = await q(`update directors set detail = ${lit(full)}, detail_unavailable = false where id = ${+d.id} and coalesce(detail, '') = coalesce(${lit(row.detail)}, '') returning id`);
+      if (!n.length) return note("El consolidado cambió mientras guardaba. Los hallazgos siguen aquí: usa el botón para reintentar.", "err");
+      const drafted = new Map();
+      show(full, v => { const r = merge(v, l); drafted.set(r, v); return r });
+      toast(`Hallazgos agregados al consolidado de ${d.name}`, async () => {
+        try {
+          const u = await q(`update directors set detail = ${row.detail ? lit(row.detail) : "null"}, detail_unavailable = ${!!row.nd} where id = ${+d.id} and detail = ${lit(full)} returning id`);
+          if (!u.length) return note("El consolidado cambió después, así que no lo toqué. Puedes borrar lo agregado a mano.", "warn");
+          l.forEach(c => c.noted = false);
+          show(row.detail || (row.nd ? "n/a" : ""), v => drafted.get(v) ?? v);
+          note("Saqué los hallazgos del consolidado.", ""); tally();
+        } catch (e) { note(`No se deshizo: ${why(e)}.`, "err") }
+      });
+    }
+    l.forEach(c => c.noted = true);
+    note(news ? `Hallazgos guardados en el consolidado de ${d.name}.` : "Todo lo encontrado ya estaba en el consolidado.", "ok");
+  } catch (e) { note(`No pude guardar los hallazgos en el consolidado: ${why(e)}. Siguen aquí: usa el botón para reintentar.`, "err") }
+  finally { $("save").disabled = $("toText").disabled = false; tally() }
+}
+const saveFindings = () => { const l = findings(); if (l.length) return append(cur, l) };
+$("toText").onclick = saveFindings;
 
 // ── Claude ──
 // Los criterios están en la base (tablas relation_types y guides), los mismos que usa la web.
@@ -366,7 +485,11 @@ ${context(d)}
 <notes>
 ${text}
 </notes>`;
-const researchPrompt = (d, text) => `Search the web for the directors and films that influenced ${d.name}, film director, applying the criteria. Include only influences backed by a result you actually saw. At most 12, the best documented, and only what the notes do not already have.
+// Cuántas buscar: las que faltan para el máximo estimado del director. Con el cupo lleno, una más.
+const goal = d => Math.min(12, Math.max(1, room(d)));
+const askLabel = () => { if (cur) $("research").textContent = room(cur) > 0 ? `Investigar en la web (${room(cur) === 1 ? "falta 1" : room(cur) > goal(cur) ? `${goal(cur)} de ${room(cur)} que faltan` : `faltan ${room(cur)}`})` : "Buscar una más en la web (cupo lleno)" };
+const researchPrompt = (d, text, n = goal(d)) => `Search the web for the directors and films that influenced ${d.name}, film director, applying the criteria. Include only influences backed by a result you actually saw, and only what the notes do not already have.
+This director still needs ${n} more ${n === 1 ? "influence" : "influences"}: look for ${n}, one object each, the best documented first. Follow the source order and stop searching once you have ${n}. If fewer have real backing, return fewer; never pad the list.
 
 ${FORMAT(true)}
 
@@ -383,7 +506,7 @@ function parseList(text) {
 }
 const SAMPLE_ERR = {rate_limited: "Llegaste al límite de uso por ahora. Espera un rato y prueba de nuevo.", refused: "Claude no quiso responder esto.", session_expired: "Tu sesión venció. Vuelve a entrar a Claude.", prompt_too_large: "El consolidado es demasiado largo para una sola consulta."};
 async function ask(web) {
-  const d = cur, text = $("text").value.trim();
+  const d = cur, text = isNa($("text").value) ? "" : $("text").value.trim();
   if (!web && !text) return say("El consolidado está vacío. Escríbelo o investiga en la web primero.", "warn");
   ctl = new AbortController(); busy(true);
   const t0 = Date.now(), verb = web ? "Claude está investigando a " : "Claude está leyendo el consolidado de ";
@@ -393,13 +516,17 @@ async function ask(web) {
     const r = await sample(web ? researchPrompt(d, text) : extractPrompt(d, text), {signal: ctl.signal, cache: false, ...web ? {webSearch: true} : {}});
     const list = parseList(r.text);
     if (!list) say(r.truncated ? "La respuesta quedó cortada. Prueba con un consolidado más corto." : "La respuesta no vino en el formato esperado. Prueba de nuevo.", "err");
-    else if (!list.length) say(`Sin influencias nuevas con respaldo para ${d.name}.`);
+    else if (!list.length) {
+      if (web && !text && !got(d).length) await markNa(d);
+      else say(`Sin influencias nuevas con respaldo para ${d.name}.`);
+    }
     else {
       const urls = new Set((r.sources || []).map(s => norm(s.url)));
       if (web) for (const i of list) i.sure = pointsOf(i).every(p => urls.has(norm(p.url)));
-      $("cMsg").textContent = ""; addCands(list, web ? "web" : "claude", d.name);
-      say(`${list.length} ${list.length === 1 ? "propuesta" : "propuestas"} para ${d.name}. Revísalas abajo.`, "ok");
-      $("cands").scrollIntoView({behavior: "smooth"});
+      const from = seq; if (cur === d) $("cMsg").textContent = ""; addCands(list, web ? "web" : "claude", d);
+      say(`${list.length} ${list.length === 1 ? "propuesta" : "propuestas"} para ${d.name}. ${cur === d ? "Guarda cada una con su botón." : "Elígelo en la lista para verlas."}`, "ok");
+      if (cur === d) $("cands").scrollIntoView({behavior: "smooth"});
+      if (web) await append(d, cands.filter(c => c.n > from && c.points.length));
     }
   } catch (e) {
     if (e?.code === "cancelled") say("Consulta detenida.");
@@ -407,6 +534,18 @@ async function ask(web) {
     else say(SAMPLE_ERR[e?.code] || "Claude no pudo responder. Prueba de nuevo.", "err");
   }
   clearInterval(timer); ctl = null; busy(false);
+}
+// Solo si el consolidado sigue vacío en la base y en pantalla: nunca reemplaza un texto.
+async function markNa(d) {
+  if (drafts[d.id]?.trim() && !isNa(drafts[d.id])) return say(`Sin influencias con respaldo para ${d.name}. No toqué tu borrador.`);
+  try {
+    const r = await q(`update directors set detail = null, detail_unavailable = true where id = ${+d.id} and coalesce(detail, '') = '' returning id`);
+    if (!r.length) return say(`Sin influencias con respaldo para ${d.name}. Ya tenía consolidado, así que no lo toqué.`);
+    d.nd = true; has[d.id] = false;
+    if (cur === d) { saved = "n/a"; if (!$("text").value.trim()) $("text").value = "n/a"; keepDraft() }
+    drawList();
+    say(`Claude no encontró influencias con respaldo para ${d.name}. Guardé "n/a" (sin información) en su consolidado.`, "ok");
+  } catch (e) { say(`Sin influencias con respaldo para ${d.name}, pero no pude marcarlo sin información: ${why(e)}.`, "err") }
 }
 const norm = u => String(u || "").replace(/^https?:\/\/(www\.)?/, "").replace(/[?#].*$/, "").replace(/\/$/, "").toLowerCase();
 function busy(b) { $("extract").disabled = $("research").disabled = b || !sample; $("stop").hidden = !b }
@@ -419,11 +558,14 @@ const refilter = () => { limit = PAGE; $("list").scrollTop = 0; drawBars(); draw
 FILTERS.forEach(f => $(f).addEventListener("input", refilter));
 $("bars").onclick = e => {
   const y = +e.target.closest("button")?.dataset.y; if (!y) return;
-  const on = +$("fFrom").value === y && +$("fTo").value === y + 9;
-  $("fFrom").value = on ? "" : y; $("fTo").value = on ? "" : y + 9; refilter();
+  if (dec) $("fYear").value = +$("fYear").value === y ? "" : y; else dec = y;
+  refilter();
   $("bars").querySelector(`[data-y="${y}"]`)?.focus();
 };
-$("clear").onclick = () => { FILTERS.forEach(f => $(f).tagName === "SELECT" ? $(f).selectedIndex = 0 : $(f).value = ""); refilter() };
+$("decs").onclick = () => { dec = 0; $("fYear").value = ""; refilter() };
+$("yPrev").onclick = () => stepYear(-1);
+$("yNext").onclick = () => stepYear(1);
+$("clear").onclick = () => { dec = 0; FILTERS.forEach(f => $(f).tagName === "SELECT" ? $(f).selectedIndex = 0 : $(f).value = ""); refilter() };
 $("list").onclick = e => {
   if (e.target.id === "more") { limit += PAGE; const t = $("list").scrollTop; drawList(); return void ($("list").scrollTop = t) }
   const d = dirs.get(e.target.closest(".row")?.dataset.id); if (d) open(d);
@@ -460,9 +602,10 @@ async function start(old) {
   for (const m of movies) { const k = low(m.title); titles.has(k) ? titles.get(k).push(m) : titles.set(k, [m]); movieIds.set(String(m.id), m) }
   ready = true;
   [...new Set([...dirs.values()].flatMap(countries))].sort().forEach(c => $("fCountry").add(new Option(c, c)));
-  if (old?.f) FILTERS.forEach((f, i) => $(f).value = old.f[i]);
+  if (old?.f?.length === FILTERS.length) FILTERS.forEach((f, i) => $(f).value = old.f[i]);
   dirList(); draw();
-  if (old?.cands?.length) { cands = old.cands.map(c => ({inferred: [], flag: "", points: pointsOf(c), ...c})); seq = old.seq; cands.forEach(check); drawCands() }
+  if (!old?.cands) try { old = {...old, ...JSON.parse(localStorage.getItem("cands") || "{}")} } catch {}
+  if (old?.cands?.length) { cands = old.cands.map(c => ({inferred: [], flag: "", points: pointsOf(c), ...c})); seq = old.seq; for (const c of cands) c.owner ??= byName.get(low(c.target_director))?.id; for (const c of cands) if (c.done && !rels.some(r => +r.id === c.done)) c.done = 0; cands.forEach(c => { c.busy = false; check(c) }); drawCands(); drawList() }
   if (old?.cur && dirs.has(old.cur)) open(dirs.get(old.cur), false);
 }
 const hot = window.claude?.hot;
