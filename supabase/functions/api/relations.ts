@@ -32,9 +32,12 @@ export async function directorRelations(director: string) {
   if (!name) return { ok: false, error: "falta director" };
   const [d] = await sql`select id::int as id, detail, movement from directors where listed and lower(name) = lower(${name})`;
   const rows = await sql.unsafe(`${RELATIONS} where lower(t.name) = lower($1) or lower(s.name) = lower($1) order by r.id`, [name]);
+  const movies = await sql`select m.id, m.title, m.year, m.rating::float8 as rating, m.poster_path
+    from movies m join movie_directors md on md.movie_id = m.id join directors d on d.id = md.director_id
+    where lower(d.name) = lower(${name}) order by m.year nulls last, m.title`;
   const low = name.toLowerCase();
   return {
-    ok: true, director: name, exists: !!d, row: d ? d.id : null, detail: d?.detail || "", movement: d?.movement || "",
+    ok: true, movies, director: name, exists: !!d, row: d ? d.id : null, detail: d?.detail || "", movement: d?.movement || "",
     asTarget: rows.filter((r) => r.target_director.toLowerCase() === low),
     asSource: rows.filter((r) => r.source_director.toLowerCase() === low),
   };

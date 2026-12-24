@@ -56,6 +56,8 @@ main{display:grid;grid-template-columns:minmax(0,370px) minmax(0,1fr);gap:24px;a
 .rel{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;padding:10px 0;border-top:1px solid var(--line);align-items:center}
 .rel button.link{border:0;padding:0;min-height:28px;color:var(--ink);text-align:left;text-decoration:underline;text-decoration-color:var(--dim);text-underline-offset:3px}
 .rel p{font-size:14px;overflow-wrap:anywhere}
+#mvL{list-style:none;margin:0 0 16px;padding:0;max-height:340px;overflow-y:auto}
+#mvL li{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:10px;padding:7px 0;border-top:1px solid var(--line);font-size:15px;overflow-wrap:anywhere}
 .type{color:var(--gold);font-size:14px}
 summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}
 .cand{border-top:1px solid var(--line);padding:14px 0}
@@ -90,9 +92,10 @@ a{color:var(--gold)}
     <div id="list"></div>
   </section>
   <section id="detail" aria-label="Director">
-    <div class="panel" id="empty"><h2>Elige un director</h2><p class="mut" style="margin-top:8px">Verás sus influencias y su consolidado. Desde ahí Claude puede extraer relaciones del texto o buscar nuevas en la web. Nada se guarda sin que lo apruebes.</p></div>
+    <div class="panel" id="empty"><h2>Elige un director</h2><p class="mut" style="margin-top:8px">Verás sus películas, sus influencias y su consolidado. Desde ahí Claude puede extraer relaciones del texto o buscar nuevas en la web. Nada se guarda sin que lo apruebes.</p></div>
     <div id="dir" hidden>
       <div class="panel"><h2 id="dName"></h2><p class="mut" id="dMeta" style="margin:6px 0 14px"></p>
+        <details id="mvW" open><summary id="mvT"></summary><ul id="mvL"></ul></details>
         <h3 id="inT"></h3><div id="inL"></div><details id="outW"><summary id="outT"></summary><div id="outL"></div></details></div>
       <div class="panel"><h3>Consolidado</h3>
         <textarea id="text" aria-label="Consolidado" placeholder="Citas, fuentes y películas de este director"></textarea>

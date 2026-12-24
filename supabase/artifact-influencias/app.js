@@ -124,11 +124,20 @@ function keepDraft() {
   if ($("text").value !== saved) drafts[cur.id] = $("text").value; else delete drafts[cur.id];
   try { localStorage.setItem("drafts", JSON.stringify(drafts)) } catch {}
 }
+async function loadMovies(d) {
+  $("mvT").textContent = "Películas en tu catálogo"; $("mvL").innerHTML = `<li class="mut">Cargando…</li>`;
+  try {
+    const ms = await q(`select m.title, m.year, m.rating::float8 as rating from movies m join movie_directors md on md.movie_id = m.id where md.director_id = ${+d.id} order by m.year nulls last, m.title`);
+    if (cur !== d) return;
+    $("mvT").textContent = `Películas en tu catálogo (${ms.length})`;
+    $("mvL").innerHTML = ms.map(m => `<li><span class="mut">${esc(m.year || "s/a")}</span><span>${esc(m.title)}</span><span class="${m.rating > 0 ? "type" : "mut"}">${m.rating == null ? "sin ver" : m.rating > 0 ? "★ " + m.rating.toLocaleString("es-CL") : "vista"}</span></li>`).join("") || `<li class="mut">Ninguna.</li>`;
+  } catch (e) { if (cur === d) $("mvL").innerHTML = `<li class="err">No pude leer sus películas.</li>` }
+}
 async function open(d, scroll = true) {
   cur = d; saved = "";
   $("empty").hidden = true; $("dir").hidden = false;
   $("dName").textContent = d.name;
-  drawRels(); drawList();
+  drawRels(); drawList(); loadMovies(d);
   $("text").disabled = true; $("text").value = "";
   if (!ctl) say("Leyendo el consolidado…");
   if (scroll) $("detail").scrollIntoView({behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth"});
