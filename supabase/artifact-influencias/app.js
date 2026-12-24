@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
 const plain = s => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
 const low = s => String(s ?? "").trim().toLowerCase();
-const FILTERS = ["fFrom", "fTo", "fCountry", "fState", "fText", "fSort"];
+const FILTERS = ["fYear", "fCountry", "fState", "fText", "fSort"];
 const PAGE = 60;
 const HIERARCHY = ["Narrative influence", "Technical influence", "General influence", "Formative director", "Specific reference", "Favorite movie", "Conscious rejection", "Critical analysis"];
 
@@ -61,9 +61,9 @@ const countries = d => d.country.split(",").map(c => c.trim()).filter(Boolean);
 
 // ── Explorador ──
 function pass(d, skipYear) {
-  const from = +$("fFrom").value || 0, to = +$("fTo").value || Infinity, st = $("fState").value, t = plain($("fText").value);
+  const year = +$("fYear").value, st = $("fState").value, t = plain($("fText").value);
   // El año de un director es el de su película más antigua en el catálogo.
-  if (!skipYear && (from || to < Infinity) && !(d.years[0] >= from && d.years[0] <= to)) return false;
+  if (!skipYear && year && d.years[0] !== year) return false;
   if ($("fCountry").value && !countries(d).includes($("fCountry").value)) return false;
   if (st === "none" && got(d).length) return false;
   if (st === "ready" && (got(d).length || !has[d.id])) return false;
@@ -71,22 +71,30 @@ function pass(d, skipYear) {
   if (st === "full" && room(d) > 0) return false;
   return !t || plain(d.name + " " + d.movement).includes(t);
 }
+// El gráfico parte por décadas; al tocar una se abre en sus diez años, y ahí se elige el año.
+let dec = 0;
 function drawBars() {
-  const by = new Map();
+  const y0 = +$("fYear").value; if (y0 > 999) dec = Math.floor(y0 / 10) * 10;
+  const by = new Map(), step = dec ? 1 : 10;
   for (const d of dirs.values()) if (d.years.length && pass(d, true)) {
-      const y = Math.floor(d.years[0] / 10) * 10, b = by.get(y) || [0, 0]; b[0]++; if (got(d).length) b[1]++; by.set(y, b);
+      const y = Math.floor(d.years[0] / step) * step, b = by.get(y) || [0, 0]; b[0]++; if (got(d).length) b[1]++; by.set(y, b);
     }
-  const all = [...dirs.values()].flatMap(d => d.years.slice(0, 1));
+  const all = firstYears();
   if (!all.length) return;
-  const lo = Math.floor(all.reduce((a, b) => Math.min(a, b)) / 10) * 10, hi = all.reduce((a, b) => Math.max(a, b));
-  const max = Math.max(1, ...[...by.values()].map(b => b[0])), sel = +$("fTo").value - 9 === +$("fFrom").value ? +$("fFrom").value : 0;
-  let h = "";
-  for (let y = lo; y <= hi; y += 10) {
-    const [n, g] = by.get(y) || [0, 0];
-    h += `<button data-y="${y}" aria-pressed="${y === sel}" aria-label="Década de ${y}: ${n} directores, ${g} con influencias"><span class="n">${n}</span><span class="b" style="height:${n ? Math.max(1.5, n / max * 78) : 0}%"><i style="height:${n ? g / n * 100 : 0}%"></i></span><span class="d"><span>${Math.floor(y / 100)}</span>${String(y).slice(2)}</span></button>`;
-  }
-  $("bars").innerHTML = h;
-  $("bars").classList.toggle("sel", !!sel);
+  const lo = dec || Math.floor(all[0] / 10) * 10, hi = dec ? dec + 9 : all.at(-1), bars = [];
+  for (let y = lo; y <= hi; y += step) bars.push([y, ...by.get(y) || [0, 0]]);
+  const max = Math.max(1, ...bars.map(b => b[1]));
+  $("bars").innerHTML = bars.map(([y, n, g]) => `<button data-y="${y}" ${dec ? `aria-pressed="${y === y0}"` : ""} aria-label="${dec ? "Año" : "Década de"} ${y}: ${n} directores, ${g} con influencias"><span class="n">${n}</span><span class="b" style="height:${n ? Math.max(1.5, n / max * 78) : 0}%"><i style="height:${n ? g / n * 100 : 0}%"></i></span><span class="d"><span>${Math.floor(y / 100)}</span>${String(y).slice(2)}</span></button>`).join("");
+  $("bars").classList.toggle("sel", !!dec && y0 >= dec && y0 <= dec + 9);
+  $("bars").setAttribute("aria-label", dec ? `Directores por año, de ${dec} a ${dec + 9}` : "Directores por década");
+  $("decs").hidden = !dec;
+  $("keyT").textContent = dec ? "Toca un año para filtrar." : "Toca una década para ver sus años.";
+}
+const firstYears = () => [...new Set([...dirs.values()].filter(d => d.years.length).map(d => d.years[0]))].sort((a, b) => a - b);
+// Pasa al año anterior o siguiente que tenga directores; sin año elegido parte por el más nuevo.
+function stepYear(by) {
+  const l = firstYears(), y = +$("fYear").value;
+  $("fYear").value = (!y ? l.at(-1) : by < 0 ? l.findLast(x => x < y) : l.find(x => x > y)) ?? y; refilter();
 }
 function drawList() {
   const first = d => d.years[0] || 9999, waiting = new Map();
@@ -100,6 +108,7 @@ function drawList() {
   }).join("") + (f.length > limit ? `<button id="more" style="margin:10px 0">Ver más (${f.length - limit})</button>` : "") + (f.length ? "" : `<p class="mut" style="padding:16px 8px">Ningún director calza con estos filtros.</p>`);
 }
 function draw() {
+  askLabel();
   if (!ready) return;
   const top = $("list").scrollTop;
   drawBars(); drawList(); $("list").scrollTop = top;
@@ -142,7 +151,7 @@ async function open(d, scroll = true) {
   $("empty").hidden = true; $("dir").hidden = false;
   $("dName").textContent = d.name;
   $("cMsg").textContent = "";
-  drawRels(); drawList(); drawCands(); loadMovies(d);
+  askLabel(); drawRels(); drawList(); drawCands(); loadMovies(d);
   $("text").disabled = true; $("text").value = "";
   if (!ctl) say("Leyendo el consolidado…");
   if (scroll) $("detail").scrollIntoView({behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth"});
@@ -476,7 +485,11 @@ ${context(d)}
 <notes>
 ${text}
 </notes>`;
-const researchPrompt = (d, text) => `Search the web for the directors and films that influenced ${d.name}, film director, applying the criteria. Include only influences backed by a result you actually saw. At most 12, the best documented, and only what the notes do not already have.
+// Cuántas buscar: las que faltan para el máximo estimado del director. Con el cupo lleno, una más.
+const goal = d => Math.min(12, Math.max(1, room(d)));
+const askLabel = () => { if (cur) $("research").textContent = room(cur) > 0 ? `Investigar en la web (${room(cur) === 1 ? "falta 1" : room(cur) > goal(cur) ? `${goal(cur)} de ${room(cur)} que faltan` : `faltan ${room(cur)}`})` : "Buscar una más en la web (cupo lleno)" };
+const researchPrompt = (d, text, n = goal(d)) => `Search the web for the directors and films that influenced ${d.name}, film director, applying the criteria. Include only influences backed by a result you actually saw, and only what the notes do not already have.
+This director still needs ${n} more ${n === 1 ? "influence" : "influences"}: look for ${n}, one object each, the best documented first. Follow the source order and stop searching once you have ${n}. If fewer have real backing, return fewer; never pad the list.
 
 ${FORMAT(true)}
 
@@ -545,11 +558,14 @@ const refilter = () => { limit = PAGE; $("list").scrollTop = 0; drawBars(); draw
 FILTERS.forEach(f => $(f).addEventListener("input", refilter));
 $("bars").onclick = e => {
   const y = +e.target.closest("button")?.dataset.y; if (!y) return;
-  const on = +$("fFrom").value === y && +$("fTo").value === y + 9;
-  $("fFrom").value = on ? "" : y; $("fTo").value = on ? "" : y + 9; refilter();
+  if (dec) $("fYear").value = +$("fYear").value === y ? "" : y; else dec = y;
+  refilter();
   $("bars").querySelector(`[data-y="${y}"]`)?.focus();
 };
-$("clear").onclick = () => { FILTERS.forEach(f => $(f).tagName === "SELECT" ? $(f).selectedIndex = 0 : $(f).value = ""); refilter() };
+$("decs").onclick = () => { dec = 0; $("fYear").value = ""; refilter() };
+$("yPrev").onclick = () => stepYear(-1);
+$("yNext").onclick = () => stepYear(1);
+$("clear").onclick = () => { dec = 0; FILTERS.forEach(f => $(f).tagName === "SELECT" ? $(f).selectedIndex = 0 : $(f).value = ""); refilter() };
 $("list").onclick = e => {
   if (e.target.id === "more") { limit += PAGE; const t = $("list").scrollTop; drawList(); return void ($("list").scrollTop = t) }
   const d = dirs.get(e.target.closest(".row")?.dataset.id); if (d) open(d);
@@ -586,7 +602,7 @@ async function start(old) {
   for (const m of movies) { const k = low(m.title); titles.has(k) ? titles.get(k).push(m) : titles.set(k, [m]); movieIds.set(String(m.id), m) }
   ready = true;
   [...new Set([...dirs.values()].flatMap(countries))].sort().forEach(c => $("fCountry").add(new Option(c, c)));
-  if (old?.f) FILTERS.forEach((f, i) => $(f).value = old.f[i]);
+  if (old?.f?.length === FILTERS.length) FILTERS.forEach((f, i) => $(f).value = old.f[i]);
   dirList(); draw();
   if (!old?.cands) try { old = {...old, ...JSON.parse(localStorage.getItem("cands") || "{}")} } catch {}
   if (old?.cands?.length) { cands = old.cands.map(c => ({inferred: [], flag: "", points: pointsOf(c), ...c})); seq = old.seq; for (const c of cands) c.owner ??= byName.get(low(c.target_director))?.id; for (const c of cands) if (c.done && !rels.some(r => +r.id === c.done)) c.done = 0; cands.forEach(c => { c.busy = false; check(c) }); drawCands(); drawList() }
