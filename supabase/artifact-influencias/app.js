@@ -351,30 +351,52 @@ async function undoCand(c) {
   catch (e) { c.msg = `No se deshizo: ${why(e)}.` }
   c.busy = false; cands.filter(o => !o.done).forEach(check); draw(); cands.includes(c) && drawCands();
 }
-async function saveFindings() {
-  if ($("text").disabled) return;
-  const l = findings(), d = cur, before = $("text").value;
-  if (!l.length) return;
-  const by = new Map(); for (const c of l) by.set(c.source_director, [...by.get(c.source_director) || [], c]);
-  // Formato de los consolidados: "N Director — Tipo(s)", y un punto por línea. Lo propuesto por Claude no se anota como declarado.
-  const t = [...by].map(([name, x]) => {
-    const rows = [...new Set(x.flatMap(c => c.points.map(p => `- ${!c.source_movie || c.inferred.includes("source_movie") ? "(general)" : c.source_movie} — ${[p.text, p.source || p.url].filter(Boolean).join(" — ")}${c.target_movie && !c.inferred.includes("target_movie") ? ` [${c.target_movie}]` : ""}`)))];
+// Formato de los consolidados: "N Director — Tipo(s)", y un punto por línea. Lo propuesto por Claude no se anota como declarado.
+function blocks(l, text) {
+  const seen = plain(text), by = new Map();
+  for (const c of l) by.set(c.source_director, [...by.get(c.source_director) || [], c]);
+  return [...by].map(([name, x]) => {
+    const rows = [...new Set(x.flatMap(c => c.points.filter(p => !p.text || !seen.includes(plain(p.text))).map(p => `- ${!c.source_movie || c.inferred.includes("source_movie") ? "(general)" : c.source_movie} — ${[p.text, p.source || p.url].filter(Boolean).join(" — ")}${c.target_movie && !c.inferred.includes("target_movie") ? ` [${c.target_movie}]` : ""}${c.sure ? "" : " ⚑ unverified source"}`)))];
     const has = new Set(x.map(c => c.type.replace(/^\d+-/, "")));
     return {n: rows.length, text: `${rows.length} ${name} — ${HIERARCHY.filter(h => has.has(h)).join("/") || "[TIPO PENDIENTE ⚑]"}\n${rows.join("\n")}`};
-  }).sort((a, b) => b.n - a.n).map(b => b.text).join("\n\n");
-  const base = isNa(before) ? "" : before.trimEnd();
-  const full = (base + "\n\n" + t).trim();
-  $("text").value = full; keepDraft();
-  const note = $("cMsg"); note.textContent = "Guardando el consolidado…"; note.className = "msg";
-  if (await saveText()) {
-    l.forEach(c => c.noted = true);
-    note.textContent = `Consolidado de ${d.name} guardado con ${l.length === 1 ? "el hallazgo" : `los ${l.length} hallazgos`}.`; note.className = "msg ok";
-  } else {
-    if (cur === d && $("text").value === full) { $("text").value = before; keepDraft() }
-    note.textContent = "No se guardó el consolidado. Los hallazgos siguen aquí: vuelve a intentarlo."; note.className = "msg err";
-  }
-  tally(); draw();
+  }).filter(b => b.n).sort((a, b) => b.n - a.n).map(b => b.text).join("\n\n");
 }
+// Agrega al final de lo que haya en la base, sin reemplazarlo. Un borrador sin guardar sigue siendo borrador, con lo nuevo al final.
+async function append(d, l) {
+  const note = (t, c) => { $("cMsg").textContent = t; $("cMsg").className = "msg " + c };
+  const show = (now, fix) => {
+    const old = cur === d ? saved : null;
+    if (drafts[d.id] !== undefined) drafts[d.id] = fix(drafts[d.id]);
+    if (cur === d && !$("text").disabled) { const v = $("text").value; saved = now; $("text").value = v === old ? now : fix(v); keepDraft() }
+    has[d.id] = !!now && !isNa(now); d.nd = isNa(now); drawList();
+  };
+  note("Guardando los hallazgos en el consolidado…", ""); $("save").disabled = $("toText").disabled = true;
+  try {
+    const [row] = await q(`select coalesce(detail, '') as detail, detail_unavailable as nd from directors where id = ${+d.id}`);
+    const t = blocks(l, row.detail);
+    if (t) {
+      const add = `[Claude web research ${new Date().toLocaleDateString("sv")}]\n${t}`, tail = "\n\n" + add;
+      const [n] = await q(`update directors set detail = case when coalesce(detail, '') = '' then ${lit(add)} else rtrim(detail, E' \\n\\r\\t') || ${lit(tail)} end, detail_unavailable = false
+        where id = ${+d.id} and length(coalesce(detail, '')) + ${tail.length} <= 100000 returning detail`);
+      if (!n) { note("El consolidado llegó a su máximo de 100.000 caracteres, así que no agregué los hallazgos.", "err"); return }
+      show(n.detail, v => !v.trim() || isNa(v) ? add : v.trimEnd() + tail);
+      toast(`Hallazgos agregados al consolidado de ${d.name}`, async () => {
+        try {
+          // Solo se deshace si nadie cambió el texto entre medio.
+          const u = await q(`update directors set detail = ${lit(row.detail)}, detail_unavailable = ${!!row.nd} where id = ${+d.id} and detail = ${lit(n.detail)} returning id`);
+          if (!u.length) return note("El consolidado cambió después, así que no lo toqué. Puedes borrar lo agregado a mano.", "warn");
+          l.forEach(c => c.noted = false);
+          show(row.detail || (row.nd ? "n/a" : ""), v => v.endsWith(tail) ? v.slice(0, -tail.length) : v === add ? "" : v);
+          note("Saqué los hallazgos del consolidado.", ""); tally();
+        } catch (e) { note(`No se deshizo: ${why(e)}.`, "err") }
+      });
+    }
+    l.forEach(c => c.noted = true);
+    note(t ? `Hallazgos guardados en el consolidado de ${d.name}.` : "Todo lo encontrado ya estaba en el consolidado.", "ok");
+  } catch (e) { note(`No pude guardar los hallazgos en el consolidado: ${why(e)}. Siguen aquí: usa el botón para reintentar.`, "err") }
+  finally { $("save").disabled = $("toText").disabled = false; tally() }
+}
+const saveFindings = () => { const l = findings(); if (l.length) return append(cur, l) };
 $("toText").onclick = saveFindings;
 
 // ── Claude ──
@@ -435,9 +457,10 @@ async function ask(web) {
     else {
       const urls = new Set((r.sources || []).map(s => norm(s.url)));
       if (web) for (const i of list) i.sure = pointsOf(i).every(p => urls.has(norm(p.url)));
-      $("cMsg").textContent = ""; addCands(list, web ? "web" : "claude", d.name);
+      const from = seq; $("cMsg").textContent = ""; addCands(list, web ? "web" : "claude", d.name);
       say(`${list.length} ${list.length === 1 ? "propuesta" : "propuestas"} para ${d.name}. Guarda cada una con su botón.`, "ok");
       $("cands").scrollIntoView({behavior: "smooth"});
+      if (web) await append(d, cands.filter(c => c.n > from && c.points.length));
     }
   } catch (e) {
     if (e?.code === "cancelled") say("Consulta detenida.");
