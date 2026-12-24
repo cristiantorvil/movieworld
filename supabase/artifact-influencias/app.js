@@ -6,8 +6,9 @@ const plain = s => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, 
 const low = s => String(s ?? "").trim().toLowerCase();
 const FILTERS = ["fFrom", "fTo", "fCountry", "fState", "fText", "fSort"];
 const PAGE = 60;
+const HIERARCHY = ["Narrative influence", "Technical influence", "General influence", "Specific reference", "Formative director", "Favorite movie", "Conscious rejection", "Critical analysis"];
 
-let mcp = null, sample = null;
+let mcp = null, sample = null, guides = {};
 let base = [], movies = [], types = [], has = {};
 let dirs = new Map(), byName = new Map(), rels = [], relIn = new Map(), relOut = new Map();
 let titles = new Map(), movieIds = new Map();
@@ -194,7 +195,9 @@ function toast(text, undo) {
 // ── Revisión de candidatas ──
 function normType(v) {
   const s = low(v); if (!s) return "";
-  return types.find(t => { const l = low(t.type); return s === l || s === l.split("-")[0] || s === l.replace(/^\d+\s*-\s*/, "") })?.type || types.find(t => low(t.type).split("-")[0] === s.match(/^\d+/)?.[0])?.type || "";
+  // Manda el nombre: la numeración cambió, y "4-Specific reference" no es el tipo 4 de hoy.
+  const name = s.replace(/^\d+\s*[-.]?\s*/, "");
+  return types.find(t => { const [n, ...l] = low(t.type).split("-"); return name ? l.join("-") === name : n === s.match(/^\d+/)?.[0] })?.type || "";
 }
 function resolve(name, dir, id) {
   if (id) { const m = movieIds.get(String(id)); if (m) return {state: "ok", id: m.id, list: [m]} }
@@ -229,13 +232,19 @@ function check(c) {
   if (dup) (dup.type === type ? e : w).push(dup.type === type ? "Ya está cargada." : `Ya existe con el tipo "${dup.type || "sin tipo"}".`);
   if (cands.some(o => o !== c && o.n < c.n && o.t && key(o, o.t.id, o.s.id) === k && normType(o.type) === type)) e.push("Está repetida en esta lista.");
   if (c.origin === "web" && !c.sure) w.push("La fuente no aparece entre los resultados de la búsqueda: revísala.");
+  for (const f of c.inferred) w.push(`"${c[f]}" la propuso Claude: la fuente no la declara.`);
+  if (c.flag) w.push(`Duda: ${c.flag}`);
   c.e = e; c.w = w;
 }
+const pointsOf = i => (Array.isArray(i.points) ? i.points : i.evidence ? [{text: i.evidence, url: i.url}] : [])
+  .map(p => ({text: String(p?.text || "").trim(), source: String(p?.source || "").trim(), url: String(p?.url || "").trim()})).filter(p => p.text || p.source);
 function addCands(items, origin, director) {
   for (const i of items) {
-    const c = {n: ++seq, origin, sure: !!i.sure, evidence: String(i.evidence || ""), url: String(i.url || "")};
+    const c = {n: ++seq, origin, sure: !!i.sure, points: pointsOf(i), flag: String(i.flag || "").trim()};
+    c.evidence = c.points.map(p => [p.text, p.source].filter(Boolean).join(" — ")).join("\n"); c.url = c.points.find(p => p.url)?.url || "";
     for (const f of ["target_director", "target_movie", "source_director", "source_movie"]) c[f] = String(i[f] || "").trim();
     c.target_director ||= director; c.type = normType(i.type);
+    c.inferred = ["source_movie", "target_movie"].filter(f => c[f] && Array.isArray(i.inferred) && i.inferred.includes(f));
     cands.push(c); check(c); c.on = !c.e.length && !c.w.length;
   }
   drawCands();
@@ -275,7 +284,7 @@ $("cL").addEventListener("change", e => {
   if ("on" in t.dataset) { c.on = t.checked; return tally() }
   if (t.dataset.pick) c[t.dataset.pick + "_id"] = t.value;
   else {
-    c[t.dataset.f] = t.value;
+    c[t.dataset.f] = t.value; c.inferred = c.inferred.filter(f => f !== t.dataset.f);
     if (t.dataset.f.startsWith("source")) delete c.source_movie_id;
     if (t.dataset.f.startsWith("target")) delete c.target_movie_id;
   }
@@ -310,7 +319,7 @@ $("saveC").onclick = async () => {
   const sel = cands.filter(c => c.on && !c.e.length);
   $("saveC").disabled = true;
   try {
-    const rows = sel.map(c => `(${[+byName.get(low(c.target_director)).id, lit(c.t.id), lit(c.target_movie), +byName.get(low(c.source_director)).id, lit(c.s.id), lit(c.source_movie), parseInt(normType(c.type)) || "null", lit(c.evidence), lit(c.url), lit(c.origin)]})`);
+    const rows = sel.map(c => `(${[+byName.get(low(c.target_director)).id, lit(c.t.id), lit(c.target_movie), +byName.get(low(c.source_director)).id, lit(c.s.id), lit(c.source_movie), parseInt(normType(c.type)) || "null", lit([c.evidence, c.inferred.length && `[inferred: ${c.inferred.map(f => c[f]).join(", ")}]`].filter(Boolean).join("\n")), lit(c.url), lit(c.origin)]})`);
     const n = (await q(`insert into relations (target_director_id, target_movie_id, target_movie, source_director_id, source_movie_id, source_movie, type_id, evidence, url, origin) values ${rows} on conflict do nothing returning id`)).length;
     cands = cands.filter(c => !sel.includes(c));
     const rep = sel.length - n;
@@ -323,48 +332,48 @@ $("toText").onclick = () => {
   if ($("text").disabled) return;
   const l = cands.filter(c => c.origin === "web" && low(c.target_director) === low(cur.name));
   const by = new Map(); for (const c of l) by.set(c.source_director, [...by.get(c.source_director) || [], c]);
-  const t = [...by].map(([d, x]) => `${d} — ${[...new Set(x.map(c => c.type))].join("/")}\n` + x.map(c => `- ${c.source_movie || "(general)"} — ${c.evidence} — ${c.url}${c.target_movie ? ` [${c.target_movie}]` : ""}`).join("\n")).join("\n\n");
+  // Formato de los consolidados: "N Director — Tipo(s)", y un punto por línea. Lo propuesto por Claude no se anota como declarado.
+  const t = [...by].map(([name, x]) => {
+    const rows = [...new Set(x.flatMap(c => c.points.map(p => `- ${!c.source_movie || c.inferred.includes("source_movie") ? "(general)" : c.source_movie} — ${[p.text, p.source || p.url].filter(Boolean).join(" — ")}${c.target_movie && !c.inferred.includes("target_movie") ? ` [${c.target_movie}]` : ""}`)))];
+    const has = new Set(x.map(c => c.type.replace(/^\d+-/, "")));
+    return {n: rows.length, text: `${rows.length} ${name} — ${HIERARCHY.filter(h => has.has(h)).join("/") || "[TIPO PENDIENTE ⚑]"}\n${rows.join("\n")}`};
+  }).sort((a, b) => b.n - a.n).map(b => b.text).join("\n\n");
   $("text").value = ($("text").value.trimEnd() + "\n\n" + t).trim(); keepDraft();
   say("Hallazgos agregados al final del texto. Falta guardar el consolidado.", "warn"); $("text").scrollIntoView({block: "center"});
 };
 
 // ── Claude ──
-const typeText = () => types.map(t => t.desc || t.type).join("\n");
-const loaded = d => got(d).map(r => `${r.source_director} | ${r.source_movie} | ${r.target_movie} | ${r.type}`).join("\n") || "(ninguna)";
-const RULES = `- "source_director" es quien influye y "target_director" quien recibe la influencia.
-- "target_movie" es la película donde se nota la influencia, o "" si no hay una concreta. "source_movie" es la película que influye, o "" si no se nombra ninguna.
-- Títulos y nombres como en TMDB, con los títulos en inglés si así figuran. Si dos películas comparten título, agrega el año: "Suspiria (1977)".
-- "type" es solo el número del tipo. Una entrada por par de películas, con el tipo más específico.
-- No repitas las ya cargadas.`;
-const extractPrompt = (d, text) => `Extrae del consolidado las influencias cinematográficas de ${d.name} que tengan respaldo concreto en ese texto. No agregues nada que sepas por otro lado.
+// Los criterios están en la base (tablas relation_types y guides), los mismos que usa la web.
+const listOf = (tag, l) => `<${tag}>\n${l.join("\n") || "(none)"}\n</${tag}>`;
+const context = (d, web) => `<criteria>
+${guides.influencias || ""}${web ? "\n\n" + (guides.investigar || "") : ""}
+</criteria>
+${listOf("types", types.map(t => `${t.type.replace(/^\d+-/, "")}: ${t.desc}`))}
+${listOf("subject_filmography", movies.filter(m => (", " + low(m.director) + ",").includes(", " + low(d.name) + ",")).map(m => `${m.title} (${m.year})`))}
+${listOf("already_loaded", got(d).map(r => `${r.source_director} | ${r.source_movie} | ${r.target_movie} | ${r.type.replace(/^\d+-/, "")}`))}`;
+const FORMAT = web => `Answer with a JSON array only, empty if there is nothing, strongest evidence first:
+[{"target_director":"","target_movie":"","source_director":"","source_movie":"","type":"General influence","inferred":[],"flag":"","points":[{"text":"","source":"Outlet year"${web ? `,"url":"https://..."` : ""}}]}]
+- "source_*" is who influences; "target_*" is who receives the influence.
+- "inferred": "target_movie" and/or "source_movie" when you proposed that film and the source does not declare it.
+- "flag": the doubt the user must settle, in Spanish, or "".
+- "points": one per point as defined in the criteria, each a short quote or description in English.${web ? " The url must be the exact page you saw in your search results." : ""}
+- Skip pairs already loaded.`;
+const extractPrompt = (d, text) => `Extract from the notes the film influences on ${d.name}, applying the criteria. Use only what the notes support, nothing you know from elsewhere, except the films you propose as inferred.
 
-Responde solo con un arreglo JSON, vacío si no hay ninguna:
-[{"target_director":"","target_movie":"","source_director":"","source_movie":"","type":"3","evidence":"frase breve del consolidado que la respalda"}]
+${FORMAT(false)}
 
-${RULES}
-
-<tipos>
-${typeText()}
-</tipos>
-<ya_cargadas formato="source_director | source_movie | target_movie | type">
-${loaded(d)}
-</ya_cargadas>
-<consolidado>
+${context(d)}
+<notes>
 ${text}
-</consolidado>`;
-const researchPrompt = d => `Busca en la web qué directores y películas influyeron en ${d.name}, director de cine. Prioriza declaraciones propias: entrevistas, listas de favoritas (Sight & Sound, Criterion, LaCinetek, Letterboxd) y comentarios de sus películas. Incluye solo influencias que hayas visto respaldadas en un resultado de tu búsqueda, con su URL exacta. Máximo 12, las mejor documentadas.
+</notes>`;
+const researchPrompt = (d, text) => `Search the web for the directors and films that influenced ${d.name}, film director, applying the criteria. Include only influences backed by a result you actually saw. At most 12, the best documented, and only what the notes do not already have.
 
-Responde solo con un arreglo JSON, vacío si no encuentras ninguna:
-[{"target_director":"${d.name.replace(/["\\]/g, "")}","target_movie":"","source_director":"","source_movie":"","type":"3","evidence":"qué dijo o qué muestra la fuente, dónde y en qué año","url":"https://..."}]
+${FORMAT(true)}
 
-${RULES}
-
-<tipos>
-${typeText()}
-</tipos>
-<ya_cargadas formato="source_director | source_movie | target_movie | type">
-${loaded(d)}
-</ya_cargadas>`;
+${context(d, true)}
+<notes>
+${text || "(empty)"}
+</notes>`;
 function parseList(text) {
   const end = text.lastIndexOf("]");
   for (let i = text.indexOf("["); i > -1 && i < end; i = text.indexOf("[", i + 1)) {
@@ -381,13 +390,13 @@ async function ask(web) {
   const tick = () => say(`${verb}${d.name}… ${Math.round((Date.now() - t0) / 1000)} s`);
   tick(); const timer = setInterval(tick, 1000);
   try {
-    const r = await sample(web ? researchPrompt(d) : extractPrompt(d, text), {signal: ctl.signal, cache: false, ...web ? {webSearch: true} : {}});
+    const r = await sample(web ? researchPrompt(d, text) : extractPrompt(d, text), {signal: ctl.signal, cache: false, ...web ? {webSearch: true} : {}});
     const list = parseList(r.text);
     if (!list) say(r.truncated ? "La respuesta quedó cortada. Prueba con un consolidado más corto." : "La respuesta no vino en el formato esperado. Prueba de nuevo.", "err");
     else if (!list.length) say(`Sin influencias nuevas con respaldo para ${d.name}.`);
     else {
       const urls = new Set((r.sources || []).map(s => norm(s.url)));
-      if (web) for (const i of list) i.sure = urls.has(norm(i.url));
+      if (web) for (const i of list) i.sure = pointsOf(i).every(p => urls.has(norm(p.url)));
       $("cMsg").textContent = ""; addCands(list, web ? "web" : "claude", d.name);
       say(`${list.length} ${list.length === 1 ? "propuesta" : "propuestas"} para ${d.name}. Revísalas abajo.`, "ok");
       $("cands").scrollIntoView({behavior: "smooth"});
@@ -439,9 +448,12 @@ async function start(old) {
   if (!mcp) return void ($("sum").textContent = "Falta el permiso para usar Supabase. Recarga la página y acéptalo.");
   $("sum").textContent = "Leyendo Supabase…";
   try {
-    [, , movies, types] = await Promise.all([loadDirs(), loadRels(),
+    let g;
+    [, , movies, types, g] = await Promise.all([loadDirs(), loadRels(),
       q("select id, title, year, coalesce(director, '') as director from movies"),
-      q(`select name as type, coalesce(description, '') as "desc" from relation_types order by id`)]);
+      q(`select name as type, coalesce(description, '') as "desc" from relation_types order by id`),
+      q("select id, body from guides")]);
+    guides = Object.fromEntries(g.map(x => [x.id, x.body]));
   } catch (e) {
     return void ($("sum").textContent = "No pude leer Supabase: " + why(e) + ". Recarga la página para reintentar.");
   }
@@ -450,7 +462,7 @@ async function start(old) {
   [...new Set([...dirs.values()].flatMap(countries))].sort().forEach(c => $("fCountry").add(new Option(c, c)));
   if (old?.f) FILTERS.forEach((f, i) => $(f).value = old.f[i]);
   dirList(); draw();
-  if (old?.cands?.length) { cands = old.cands; seq = old.seq; cands.forEach(check); drawCands() }
+  if (old?.cands?.length) { cands = old.cands.map(c => ({inferred: [], flag: "", points: pointsOf(c), ...c})); seq = old.seq; cands.forEach(check); drawCands() }
   if (old?.cur && dirs.has(old.cur)) open(dirs.get(old.cur), false);
 }
 const hot = window.claude?.hot;

@@ -12,7 +12,8 @@ const RELATIONS = `select r.id::int as row, t.name as target_director, coalesce(
 export async function meta() {
   const types = await sql`select name as type, coalesce(description, '') as "desc" from relation_types order by id`;
   const directors = await sql`select name from directors where listed order by id`;
-  return { ok: true, types, directors: directors.map((d) => d.name) };
+  const [guide] = await sql`select body from guides where id = 'influencias'`;
+  return { ok: true, types, guide: guide?.body || "", directors: directors.map((d) => d.name) };
 }
 
 export async function directorsList() {
@@ -48,11 +49,9 @@ export async function directorRelations(director: string) {
 function normType(types: any[], raw: unknown): string | null {
   const low = str(raw).toLowerCase();
   if (!low) return "";
-  const num = low.match(/^(\d+)\b/)?.[1];
-  const hit = types.find((t) => {
-    const tl = t.name.toLowerCase();
-    return low === tl || low === tl.replace(/^\d+\s*-\s*/, "") || low.replace(/\s*-\s*/, "-") === tl;
-  }) || types.find((t) => num && t.name.split("-")[0] === num);
+  // Manda el nombre: la numeración cambió, y "4-Specific reference" no es el tipo 4 de hoy.
+  const name = low.replace(/^\d+\s*[-.]?\s*/, "");
+  const hit = types.find((t) => name ? t.name.toLowerCase().replace(/^\d+-/, "") === name : t.name.split("-")[0] === low.match(/^\d+/)?.[0]);
   return hit ? hit.name : null;
 }
 

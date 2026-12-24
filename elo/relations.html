@@ -304,7 +304,7 @@
         <p class="hint">
           Una influencia por línea: <code>target_director | target_movie | source_director | source_movie | tipo</code>.
           Si una línea trae 4 campos, se asume que <em>target_director</em> es el director abierto.
-          El tipo puede ser el número (<code>3</code>) o el nombre. Si un título se repite, agrega el año: <code>Suspiria (1977)</code>.
+          El tipo puede ser el nombre (<code>General influence</code>) o el número (<code>3</code>). Si un título se repite, agrega el año: <code>Suspiria (1977)</code>.
           Se pueden dejar vacías las películas (ej. <code>4-Formative director</code>).
         </p>
       </div>
@@ -388,16 +388,11 @@ import {
   function normType(raw) {
     var s = String(raw == null ? "" : raw).trim().toLowerCase();
     if (!s) return "";
+    // Manda el nombre: la numeración cambió, y "4-Specific reference" no es el tipo 4 de hoy.
+    var name = s.replace(/^\d+\s*[-.]?\s*/, "");
     for (var i = 0; i < meta.types.length; i++) {
-      var t = meta.types[i].type, tl = t.toLowerCase();
-      var num = tl.split("-")[0], name = tl.replace(/^\d+\s*-\s*/, "");
-      if (s === tl || s === num || s === name) return t;
-    }
-    var m = s.match(/^(\d+)\b/);
-    if (m) {
-      for (var j = 0; j < meta.types.length; j++) {
-        if (meta.types[j].type.split("-")[0] === m[1]) return meta.types[j].type;
-      }
+      var t = meta.types[i].type, p = t.toLowerCase().split("-");
+      if (name ? p.slice(1).join("-") === name : p[0] === (s.match(/^\d+/) || [])[0]) return t;
     }
     return String(raw).trim(); // se marca como error al revisar
   }
@@ -724,7 +719,7 @@ import {
 
   function buildPrompt() {
     var name = current.director;
-    var types = meta.types.map(function (t) { return "- " + (t.desc || t.type); }).join("\n");
+    var types = meta.types.map(function (t) { return "- " + t.type.replace(/^\d+-/, "") + ": " + t.desc; }).join("\n");
     var loaded = current.asTarget.map(function (r) {
       return r.target_director + " | " + (r.target_movie || "") + " | " + r.source_director + " | " +
         (r.source_movie || "") + " | " + (r.type || "");
@@ -735,17 +730,18 @@ import {
       "",
       "target_director | target_movie | source_director | source_movie | tipo",
       "",
-      "Reglas:",
       "- target_director es quien recibe la influencia (normalmente " + name + "); source_director es quien influye.",
-      "- target_movie: la película de " + name + " donde se ve la influencia; vacío si no hay una concreta.",
-      "- source_movie: la película del director que influye; vacío solo si no se nombra ninguna (tipo 4).",
-      "- Títulos como en TMDB/Letterboxd (en inglés si así figuran). Si el título se repite con otra película, agrega el año: \"Suspiria (1977)\".",
-      "- Nombres de directores como en TMDB.",
-      "- tipo: solo el número, según esta tabla:",
-      types,
-      "- Una línea por cada par de películas; si una misma fuente justifica dos tipos, elige el más específico.",
+      "- tipo: el nombre del tipo, sin número.",
+      "- Una línea por par de películas, de la mejor respaldada a la más débil.",
+      "- Después del bloque, di qué películas propusiste tú (no declaradas) y qué líneas tienen dudas.",
       "- No repitas las que ya están cargadas:",
       loaded,
+      "",
+      "Criterios:",
+      meta.guide || "",
+      "",
+      "Tipos:",
+      types,
       "",
       "Consolidado:",
       $("detail").value || "(vacío)",

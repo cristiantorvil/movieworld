@@ -66,6 +66,12 @@ Desde `elo/relations.html` (enlazada en la portada como "Influencias"):
 
 El backend de esto está en `supabase/functions/api/relations.ts` (`relationsMeta`, `directorsList`, `directorRelations`, `checkRelations`, `addRelations`, `deleteRelations`). El grafo se actualiza solo (ver abajo).
 
+### Criterios de los tipos
+
+Están en la base, para que el artifact, la web y Claude usen los mismos: `relation_types.description` (qué es cada tipo, con ejemplos y contraejemplos) y `guides` (`influencias`: precedencia, qué cuenta y conteo de puntos; `investigar`: orden de fuentes y método). Se cambian editando esas filas; el texto inicial está en `supabase/migrations/20261224200000_criterios_influencias.sql`.
+
+Al leer un tipo manda el nombre, no el número: la numeración cambió con el tiempo y los consolidados antiguos traen la anterior.
+
 ## Cómo se actualiza el grafo de directores
 
 Solo. `grafo/index.html` pide los datos a la base cada vez que se abre (acción `grafoPublico`, en `supabase/functions/api/grafo.ts`), así que una influencia nueva aparece en menos de dos minutos. `grafo/datos.js` los convierte en nodos y aristas, y las fotos vienen directo de TMDB.
