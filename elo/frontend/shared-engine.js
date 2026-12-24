@@ -16,11 +16,11 @@
 // se queda con su propia copia mínima, autocontenida.
 
 export const SYNC_URL =
-  "https://script.google.com/macros/s/AKfycbxj4NLejc7vBU17MyuJefuEA8YbjdP0czUNlGN6u96U_fYb1czZMkhUM2k_Y0gpBU0aQg/exec";
+  "https://jjhjnmkacdngppjgqqez.supabase.co/functions/v1/api";
 
 // ── Clave de acceso al webhook ──
-// El backend (Código.js, _isAuthorized_) rechaza cualquier pedido sin
-// ?token=<APP_TOKEN>. La clave NUNCA va en el código ni en el repo: se pide
+// El backend (supabase/functions/api) rechaza cualquier pedido sin el
+// encabezado x-app-token. La clave NUNCA va en el código ni en el repo: se pide
 // una vez por navegador con prompt() y queda guardada en localStorage (para
 // las páginas) y en Cache Storage (para sw.js, que no tiene localStorage —
 // misma URL de cache que usa sw.js, ver APP_TOKEN_CACHE ahí).
@@ -77,15 +77,17 @@ export function askForAppToken(message) {
   tokenPrompts++;
   const t = window.prompt(
     message ||
-      "Contraseña de Cine Elo.\nSi es la primera vez, inventá una (mínimo 6 caracteres): queda fijada y es la que vas a usar en tus otros dispositivos.",
+      "Contraseña de Cine Elo.\nEs la misma que usas en tus otros dispositivos.",
     ""
   );
   if (t && t.trim()) setAppToken(t);
   return getAppToken();
 }
 
-function addTokenParam(url, token) {
-  return url + (url.indexOf("?") === -1 ? "?" : "&") + "token=" + encodeURIComponent(token);
+function withToken(init, token) {
+  const headers = new Headers((init && init.headers) || {});
+  headers.set("x-app-token", encodeURIComponent(token));
+  return Object.assign({}, init, { headers });
 }
 
 if (typeof window !== "undefined" && window.fetch && !window.__cineEloFetchPatched) {
@@ -96,8 +98,8 @@ if (typeof window !== "undefined" && window.fetch && !window.__cineEloFetchPatch
     if (!url || url.indexOf(SYNC_URL) !== 0) return origFetch(input, init);
     const token = getAppToken() || askForAppToken();
     const sent = token;
-    return origFetch(token ? addTokenParam(url, token) : url, init).then((res) => {
-      // Apps Script siempre responde 200: el rechazo viene en el JSON.
+    return origFetch(url, token ? withToken(init, token) : init).then((res) => {
+      // El backend responde 200 igual: el rechazo viene en el JSON.
       res
         .clone()
         .json()

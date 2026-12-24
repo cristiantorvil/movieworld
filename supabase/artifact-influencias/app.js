@@ -1,0 +1,451 @@
+// Los datos están en Supabase (proyecto movieworld) y se leen con el conector de la persona (capability mcp).
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+const plain = s => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+const low = s => String(s ?? "").trim().toLowerCase();
+const FILTERS = ["fFrom", "fTo", "fCountry", "fState", "fText", "fSort"];
+const PAGE = 60;
+
+let mcp = null, sample = null;
+let base = [], movies = [], types = [], has = {};
+let dirs = new Map(), byName = new Map(), rels = [], relIn = new Map(), relOut = new Map();
+let titles = new Map(), movieIds = new Map();
+let cur = null, saved = "", limit = PAGE, cands = [], seq = 0, ctl = null, ready = false;
+let drafts = {};
+try { drafts = JSON.parse(localStorage.getItem("drafts") || "{}") } catch {}
+
+// ── Supabase ──
+const PROJECT = "jjhjnmkacdngppjgqqez";
+const lit = v => v === null || v === undefined || v === "" ? "null" : "'" + String(v).replace(/\0/g, "").replace(/'/g, "''") + "'";
+async function q(query) {
+  const p = await mcp.callTool("Supabase", "execute_sql", {project_id: PROJECT, query}, {cache: false});
+  let t = typeof p === "string" ? p : p?.result ?? p?.structuredContent?.result ?? p?.content?.map(c => c.text || "").join("") ?? "";
+  if (t.startsWith("{")) try { t = JSON.parse(t).result ?? t } catch {}
+  const m = String(t).match(/<untrusted-data-([\w-]+)>\s*([\[{][\s\S]*[\]}])\s*<\/untrusted-data-\1>/);
+  if (!m) throw Object.assign(new Error(String(t).slice(0, 300) || "sin respuesta"), {code: "sql"});
+  return JSON.parse(m[2]);
+}
+const DIRS = `select d.id, d.name, coalesce(d.country, '') as country, coalesce(d.movement, '') as movement, s.max_relations::int as max,
+  coalesce(d.detail, '') <> '' as has, coalesce(y.years, '{}') as years
+  from directors d join director_stats s on s.id = d.id
+  left join (select md.director_id, array_agg(distinct m.year order by m.year) as years from movie_directors md
+    join movies m on m.id = md.movie_id where m.year > 1800 group by 1) y on y.director_id = d.id
+  where d.listed`;
+const RELS = `select r.id, t.name as target_director, coalesce(r.target_movie, '') as target_movie, coalesce(r.target_movie_id, '') as target_movie_id,
+  s.name as source_director, coalesce(r.source_movie, '') as source_movie, coalesce(r.source_movie_id, '') as source_movie_id,
+  coalesce(y.name, '') as type, r.origin, coalesce(r.evidence, '') as evidence, coalesce(r.url, '') as url
+  from relations r join directors t on t.id = r.target_director_id join directors s on s.id = r.source_director_id
+  left join relation_types y on y.id = r.type_id`;
+const toDir = d => { has[d.id] = d.has; return {...d, id: String(d.id)} };
+async function loadRels() { rels = (await q(RELS)).map(r => ({...r, id: String(r.id)})); indexRels() }
+async function loadDirs() { has = {}; base = (await q(DIRS)).map(toDir); index() }
+
+// ── Datos ──
+function index() {
+  dirs = new Map(); byName = new Map();
+  for (const d of base) if (!byName.has(low(d.name))) { dirs.set(d.id, d); byName.set(low(d.name), d) }
+}
+function indexRels() {
+  relIn = new Map(); relOut = new Map();
+  const push = (m, k, r) => m.has(k) ? m.get(k).push(r) : m.set(k, [r]);
+  for (const r of rels) { push(relIn, low(r.target_director), r); push(relOut, low(r.source_director), r) }
+}
+const got = d => relIn.get(low(d.name)) || [];
+const gave = d => relOut.get(low(d.name)) || [];
+const room = d => d.max - got(d).length - gave(d).length;
+const countries = d => d.country.split(",").map(c => c.trim()).filter(Boolean);
+
+// ── Explorador ──
+function pass(d, skipYear) {
+  const from = +$("fFrom").value || 0, to = +$("fTo").value || Infinity, st = $("fState").value, t = plain($("fText").value);
+  // El año de un director es el de su película más antigua en el catálogo.
+  if (!skipYear && (from || to < Infinity) && !(d.years[0] >= from && d.years[0] <= to)) return false;
+  if ($("fCountry").value && !countries(d).includes($("fCountry").value)) return false;
+  if (st === "none" && got(d).length) return false;
+  if (st === "ready" && (got(d).length || !has[d.id])) return false;
+  if (st === "room" && room(d) <= 0) return false;
+  if (st === "full" && room(d) > 0) return false;
+  return !t || plain(d.name + " " + d.movement).includes(t);
+}
+function drawBars() {
+  const by = new Map();
+  for (const d of dirs.values()) if (d.years.length && pass(d, true)) {
+      const y = Math.floor(d.years[0] / 10) * 10, b = by.get(y) || [0, 0]; b[0]++; if (got(d).length) b[1]++; by.set(y, b);
+    }
+  const all = [...dirs.values()].flatMap(d => d.years.slice(0, 1));
+  if (!all.length) return;
+  const lo = Math.floor(all.reduce((a, b) => Math.min(a, b)) / 10) * 10, hi = all.reduce((a, b) => Math.max(a, b));
+  const max = Math.max(1, ...[...by.values()].map(b => b[0])), sel = +$("fTo").value - 9 === +$("fFrom").value ? +$("fFrom").value : 0;
+  let h = "";
+  for (let y = lo; y <= hi; y += 10) {
+    const [n, g] = by.get(y) || [0, 0];
+    h += `<button data-y="${y}" aria-pressed="${y === sel}" aria-label="Década de ${y}: ${n} directores, ${g} con influencias"><span class="n">${n}</span><span class="b" style="height:${n ? Math.max(1.5, n / max * 78) : 0}%"><i style="height:${n ? g / n * 100 : 0}%"></i></span><span class="d"><span>${Math.floor(y / 100)}</span>${String(y).slice(2)}</span></button>`;
+  }
+  $("bars").innerHTML = h;
+  $("bars").classList.toggle("sel", !!sel);
+}
+function drawList() {
+  const first = d => d.years[0] || 9999;
+  const cmp = {room: (a, b) => room(b) - room(a), year: (a, b) => first(a) - first(b), in: (a, b) => got(b).length - got(a).length, out: (a, b) => gave(b).length - gave(a).length, name: () => 0}[$("fSort").value];
+  const f = [...dirs.values()].filter(d => pass(d)).sort((a, b) => cmp(a, b) || a.name.localeCompare(b.name));
+  $("count").textContent = f.length.toLocaleString("es-CL") + (f.length === 1 ? " director" : " directores");
+  $("list").innerHTML = f.slice(0, limit).map(d => {
+    const y = d.years, span = y.length ? y[0] === y.at(-1) ? y[0] : y[0] + "–" + y.at(-1) : "sin año";
+    return `<button class="row" data-id="${esc(d.id)}" aria-current="${cur?.id === d.id}"><strong>${esc(d.name)}</strong><span class="mut">${esc([span, d.country, has[d.id] ? "con consolidado" : ""].filter(Boolean).join(" · "))}</span><span class="r">${got(d).length} recibidas<br><span class="mut">${Math.max(0, room(d))} libres</span></span></button>`;
+  }).join("") + (f.length > limit ? `<button id="more" style="margin:10px 0">Ver más (${f.length - limit})</button>` : "") + (f.length ? "" : `<p class="mut" style="padding:16px 8px">Ningún director calza con estos filtros.</p>`);
+}
+function draw() {
+  if (!ready) return;
+  const top = $("list").scrollTop;
+  drawBars(); drawList(); $("list").scrollTop = top;
+    $("sum").textContent = `${dirs.size.toLocaleString("es-CL")} directores, ${rels.length.toLocaleString("es-CL")} influencias cargadas.`;
+  drawRels();
+}
+
+// ── Director abierto ──
+function relRow(r, other) {
+  return `<div class="rel"><div><button class="link" data-open="${esc(other)}">${esc(other)}</button><p>${esc(r.source_movie || "sin película")} → ${esc(r.target_movie || "sin película")}</p><p class="type">${esc(r.type || "sin tipo")}</p>${r.evidence ? `<p class="mut">${esc(r.evidence)}</p>` : ""}${link(r.url)}</div><button data-del="${esc(r.id)}">Borrar</button></div>`;
+}
+const link = u => /^https:\/\//.test(u || "") ? `<p><a href="${esc(u)}" target="_blank" rel="noopener">${esc(u.slice(8).split("/")[0])}</a></p>` : "";
+function drawRels() {
+  if (!cur) return;
+  const a = got(cur), b = gave(cur);
+  $("inT").textContent = `Influencias recibidas (${a.length})`;
+  $("inL").innerHTML = a.map(r => relRow(r, r.source_director)).join("") || `<p class="mut">Ninguna todavía.</p>`;
+  $("outW").hidden = !b.length;
+  $("outT").textContent = `Influyó a otros (${b.length})`;
+  $("outL").innerHTML = b.map(r => relRow(r, r.target_director)).join("");
+  $("dMeta").textContent = [cur.years.length ? "Primera película en tu catálogo: " + cur.years[0] : "", cur.country, cur.movement, Math.max(0, room(cur)) + " cupos libres de " + cur.max].filter(Boolean).join(" · ");
+}
+const say = (t, c = "") => { $("msg").textContent = t; $("msg").className = "msg " + c };
+function keepDraft() {
+  if (!cur || $("text").disabled) return;
+  if ($("text").value !== saved) drafts[cur.id] = $("text").value; else delete drafts[cur.id];
+  try { localStorage.setItem("drafts", JSON.stringify(drafts)) } catch {}
+}
+async function open(d, scroll = true) {
+  cur = d; saved = "";
+  $("empty").hidden = true; $("dir").hidden = false;
+  $("dName").textContent = d.name;
+  drawRels(); drawList();
+  $("text").disabled = true; $("text").value = "";
+  if (!ctl) say("Leyendo el consolidado…");
+  if (scroll) $("detail").scrollIntoView({behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth"});
+  try {
+    const [row] = await q(`select coalesce(detail, '') as detail from directors where id = ${+d.id}`);
+    if (cur !== d) return;
+    saved = String(row?.detail ?? "");
+    $("text").disabled = false;
+    $("text").value = drafts[d.id] ?? saved;
+    if (!ctl) say(d.id in drafts ? "Recuperé un borrador que no habías guardado." : "", "warn");
+  } catch (e) {
+    if (cur === d) say("No pude leer el consolidado. Vuelve a elegir al director para reintentar.", "err");
+  }
+}
+const why = e => e?.code === "sql" ? "la base no aceptó el cambio" : e?.code === "not_granted" ? "falta el permiso para usar Supabase" : "no hay conexión con la base";
+$("save").onclick = async () => {
+  const d = cur, v = $("text").value;
+  if ($("text").disabled) return;
+  if (v.length > 100000) return say("El consolidado supera los 100.000 caracteres. Acórtalo antes de guardar.", "err");
+  $("save").disabled = true;
+  try {
+    const na = /^\s*n\/?a\s*$/i.test(v);
+    const r = await q(`update directors set detail = ${na || !v.trim() ? "null" : lit(v)}, detail_unavailable = ${na} where id = ${+d.id} returning id`);
+    if (!r.length) throw {code: "sql"};
+    has[d.id] = !na && !!v.trim();
+    if (cur === d) { saved = v; keepDraft(); say("Consolidado guardado.", "ok") }
+  } catch (e) { say("No se guardó: " + why(e) + ".", "err") }
+  $("save").disabled = false;
+};
+async function remove(id) {
+  const r = rels.find(r => r.id === id);
+  if (!r) return;
+  try {
+    const [old] = await q(`delete from relations where id = ${+id} returning *`);
+    if (old) toast(`Borrada: ${r.source_director} → ${r.target_director}`, () => restore(old));
+    await loadRels(); draw();
+  } catch (e) { say("No se pudo borrar: " + why(e) + ".", "err") }
+}
+async function restore(o) {
+  const f = ["target_director_id", "target_movie_id", "target_movie", "source_director_id", "source_movie_id", "source_movie", "type_id", "evidence", "url", "origin", "created_at"];
+  try {
+    await q(`insert into relations (${f}) values (${f.map(k => lit(o[k]))}) on conflict do nothing returning id`);
+    await loadRels(); draw();
+  } catch (e) { say("No se pudo recuperar: " + why(e) + ".", "err") }
+}
+let tt;
+function toast(text, undo) {
+  clearTimeout(tt);
+  $("toast").firstElementChild.textContent = text; $("toast").hidden = false;
+  $("toast").lastElementChild.onclick = () => { $("toast").hidden = true; undo() };
+  tt = setTimeout(() => $("toast").hidden = true, 9000);
+}
+
+// ── Revisión de candidatas ──
+function normType(v) {
+  const s = low(v); if (!s) return "";
+  return types.find(t => { const l = low(t.type); return s === l || s === l.split("-")[0] || s === l.replace(/^\d+\s*-\s*/, "") })?.type || types.find(t => low(t.type).split("-")[0] === s.match(/^\d+/)?.[0])?.type || "";
+}
+function resolve(name, dir, id) {
+  if (id) { const m = movieIds.get(String(id)); if (m) return {state: "ok", id: m.id, list: [m]} }
+  name = String(name || "").trim();
+  if (!name) return {state: "empty", id: "", list: []};
+  const m = name.match(/^(.*)\s+\((\d{4})\)$/);
+  let l = titles.get(low(name)) || (m && titles.get(low(m[1]))) || [];
+  const cut = f => { const x = l.filter(f); if (l.length > 1 && x.length) l = x };
+  if (m) cut(x => x.year === +m[2]);
+  if (dir) cut(x => low(x.director).includes(low(dir)));
+  return {state: !l.length ? "missing" : l.length > 1 ? "many" : "ok", id: l[0]?.id ?? "", list: l};
+}
+const key = (r, t, s) => [low(r.target_director), t ? "id" + t : low(r.target_movie), low(r.source_director), s ? "id" + s : low(r.source_movie)].join("|");
+function check(c) {
+  const e = [], w = [], T = byName.get(low(c.target_director)), S = byName.get(low(c.source_director));
+  if (!c.target_director.trim()) e.push("Falta quién recibe la influencia.");
+  if (!c.source_director.trim()) e.push("Falta quién influye.");
+  if (T && T === S) e.push("Un director no puede influirse a sí mismo.");
+  if (T) c.target_director = T.name;
+  if (S) c.source_director = S.name;
+  if (!normType(c.type)) e.push("Falta el tipo.");
+  c.t = resolve(c.target_movie, c.target_director, c.target_movie_id);
+  c.s = resolve(c.source_movie, c.source_director, c.source_movie_id);
+  c.add = [[c.target_director, T], [c.source_director, S]].filter(x => x[0].trim() && !x[1]).map(x => x[0].trim());
+  for (const n of c.add) e.push(`${n} no está en tus directores.`);
+  for (const [r, n] of [[c.t, c.target_movie], [c.s, c.source_movie]]) {
+    if (r.state === "missing") w.push(`"${n}" no está en tu catálogo de películas.`);
+    if (r.state === "many") w.push(`"${n}" se repite: elige cuál es.`);
+  }
+  const k = key(c, c.t.id, c.s.id), type = normType(c.type);
+  const dup = got({name: c.target_director}).find(r => key(r, r.target_movie_id, r.source_movie_id) === k);
+  if (dup) (dup.type === type ? e : w).push(dup.type === type ? "Ya está cargada." : `Ya existe con el tipo "${dup.type || "sin tipo"}".`);
+  if (cands.some(o => o !== c && o.n < c.n && o.t && key(o, o.t.id, o.s.id) === k && normType(o.type) === type)) e.push("Está repetida en esta lista.");
+  if (c.origin === "web" && !c.sure) w.push("La fuente no aparece entre los resultados de la búsqueda: revísala.");
+  c.e = e; c.w = w;
+}
+function addCands(items, origin, director) {
+  for (const i of items) {
+    const c = {n: ++seq, origin, sure: !!i.sure, evidence: String(i.evidence || ""), url: String(i.url || "")};
+    for (const f of ["target_director", "target_movie", "source_director", "source_movie"]) c[f] = String(i[f] || "").trim();
+    c.target_director ||= director; c.type = normType(i.type);
+    cands.push(c); check(c); c.on = !c.e.length && !c.w.length;
+  }
+  drawCands();
+}
+const FIELDS = [["source_director", "Influye", "dirs"], ["target_director", "Recibe", "dirs"], ["source_movie", "Película que influye", "movs"], ["target_movie", "Película donde se ve", "movs"]];
+function candHtml(c) {
+  const pick = (r, f) => r.state === "many" ? `<label>¿Cuál "${esc(c[f])}"?<select data-pick="${f}"><option value="">Elegir</option>${r.list.map(m => `<option value="${esc(m.id)}">${esc(`${m.title} (${m.year}), ${m.director}`)}</option>`).join("")}</select></label>` : "";
+  return `<div class="h"><label><input type="checkbox" data-on ${c.on ? "checked" : ""} ${c.e.length ? "disabled" : ""}>${esc(c.source_director || "¿Quién?")} → ${esc(c.target_director || "¿A quién?")}</label><button data-rm>Quitar</button></div>
+${c.evidence ? `<p class="quote">${esc(c.evidence)}</p>` : ""}${link(c.url)}
+<div class="g">${FIELDS.map(([f, l, d]) => `<label>${l}<input id="c${c.n}-${f}" data-f="${f}" list="${d}" value="${esc(c[f])}" autocomplete="off"></label>`).join("")}<label>Tipo<select id="c${c.n}-type" data-f="type"><option value="">Elegir tipo</option>${types.map(t => `<option ${t.type === c.type ? "selected" : ""}>${esc(t.type)}</option>`).join("")}</select></label></div>
+${pick(c.s, "source_movie")}${pick(c.t, "target_movie")}
+${c.e.map(x => `<p class="err">${esc(x)}</p>`).join("")}${c.w.map(x => `<p class="warn">${esc(x)}</p>`).join("")}${!c.e.length && !c.w.length ? `<p class="ok">Lista para guardar.</p>` : ""}
+${c.add.map(n => `<button data-add="${esc(n)}" style="margin-top:6px">Sumar a ${esc(n)} a tus directores</button>`).join(" ")}`;
+}
+function drawCands() {
+  $("cands").hidden = !cands.length && !$("cMsg").textContent;
+  $("cL").innerHTML = cands.map(c => `<div class="cand" data-n="${c.n}">${candHtml(c)}</div>`).join("");
+  tally();
+}
+function redrawCand(c) {
+  const el = $("cL").querySelector(`[data-n="${c.n}"]`), id = document.activeElement?.id;
+  check(c); if (c.e.length) c.on = false;
+  el.innerHTML = candHtml(c); if (id && el.querySelector("#" + CSS.escape(id))) $(id).focus();
+  tally();
+}
+function tally() {
+  const n = cands.filter(c => c.on).length;
+  $("cT").textContent = `Por revisar (${cands.length})`;
+  $("saveC").textContent = n ? `Guardar ${n}` : "Guardar marcadas"; $("saveC").disabled = !n;
+  $("drop").hidden = !cands.length; $("saveC").hidden = !cands.length;
+  $("toText").hidden = !cands.some(c => c.origin === "web" && cur && low(c.target_director) === low(cur.name));
+}
+const candOf = el => cands.find(c => c.n === +el.closest(".cand")?.dataset.n);
+$("cL").addEventListener("change", e => {
+  const c = candOf(e.target), t = e.target;
+  if (!c) return;
+  if ("on" in t.dataset) { c.on = t.checked; return tally() }
+  if (t.dataset.pick) c[t.dataset.pick + "_id"] = t.value;
+  else {
+    c[t.dataset.f] = t.value;
+    if (t.dataset.f.startsWith("source")) delete c.source_movie_id;
+    if (t.dataset.f.startsWith("target")) delete c.target_movie_id;
+  }
+  // El foco pasa al control siguiente antes de redibujar.
+  setTimeout(() => { if (cands.includes(c)) redrawCand(c) });
+});
+$("cL").addEventListener("focusin", e => {
+  const c = candOf(e.target), f = e.target.dataset.f;
+  if (!c || !/movie/.test(f || "")) return;
+  const d = low(c[f.replace("movie", "director")]);
+  $("movs").innerHTML = d ? movies.filter(m => low(m.director).includes(d)).map(m => `<option value="${esc(titled(m))}">`).join("") : "";
+});
+const titled = m => (titles.get(low(m.title)) || []).length > 1 && m.year ? `${m.title} (${m.year})` : m.title;
+$("cL").addEventListener("click", async e => {
+  const c = candOf(e.target), b = e.target.closest("button");
+  if (!c || !b) return;
+  if ("rm" in b.dataset) { cands = cands.filter(x => x !== c); return drawCands() }
+  if (b.dataset.add) {
+    b.disabled = true;
+    const name = b.dataset.add;
+    try {
+      await q(`insert into directors (name) values (${lit(name)}) on conflict (lower(name)) do update set listed = true returning id`);
+      await loadDirs(); dirList();
+      cands.forEach(check); drawCands(); draw();
+    } catch (x) { b.disabled = false; $("cMsg").textContent = "No se agregó: " + why(x) + "."; $("cMsg").className = "msg err" }
+  }
+});
+$("drop").onclick = () => { const old = cands; cands = []; $("cMsg").textContent = ""; drawCands(); toast("Lista descartada", () => { cands = old; drawCands() }) };
+$("manual").onclick = () => { addCands([{}], "manual", cur.name); $("cands").scrollIntoView({block: "end"}); $(`c${seq}-source_director`)?.focus() };
+$("saveC").onclick = async () => {
+  cands.forEach(check);
+  const sel = cands.filter(c => c.on && !c.e.length);
+  $("saveC").disabled = true;
+  try {
+    const rows = sel.map(c => `(${[+byName.get(low(c.target_director)).id, lit(c.t.id), lit(c.target_movie), +byName.get(low(c.source_director)).id, lit(c.s.id), lit(c.source_movie), parseInt(normType(c.type)) || "null", lit(c.evidence), lit(c.url), lit(c.origin)]})`);
+    const n = (await q(`insert into relations (target_director_id, target_movie_id, target_movie, source_director_id, source_movie_id, source_movie, type_id, evidence, url, origin) values ${rows} on conflict do nothing returning id`)).length;
+    cands = cands.filter(c => !sel.includes(c));
+    const rep = sel.length - n;
+    $("cMsg").textContent = (n === 1 ? "Influencia guardada." : `${n} influencias guardadas.`) + (rep ? ` ${rep} ya ${rep === 1 ? "estaba" : "estaban"}.` : ""); $("cMsg").className = "msg ok";
+    await loadRels(); draw();
+  } catch (e) { $("cMsg").textContent = `No pude confirmar el guardado: ${why(e)}. Si reintentas, no se duplican.`; $("cMsg").className = "msg err" }
+  drawCands();
+};
+$("toText").onclick = () => {
+  if ($("text").disabled) return;
+  const l = cands.filter(c => c.origin === "web" && low(c.target_director) === low(cur.name));
+  const by = new Map(); for (const c of l) by.set(c.source_director, [...by.get(c.source_director) || [], c]);
+  const t = [...by].map(([d, x]) => `${d} — ${[...new Set(x.map(c => c.type))].join("/")}\n` + x.map(c => `- ${c.source_movie || "(general)"} — ${c.evidence} — ${c.url}${c.target_movie ? ` [${c.target_movie}]` : ""}`).join("\n")).join("\n\n");
+  $("text").value = ($("text").value.trimEnd() + "\n\n" + t).trim(); keepDraft();
+  say("Hallazgos agregados al final del texto. Falta guardar el consolidado.", "warn"); $("text").scrollIntoView({block: "center"});
+};
+
+// ── Claude ──
+const typeText = () => types.map(t => t.desc || t.type).join("\n");
+const loaded = d => got(d).map(r => `${r.source_director} | ${r.source_movie} | ${r.target_movie} | ${r.type}`).join("\n") || "(ninguna)";
+const RULES = `- "source_director" es quien influye y "target_director" quien recibe la influencia.
+- "target_movie" es la película donde se nota la influencia, o "" si no hay una concreta. "source_movie" es la película que influye, o "" si no se nombra ninguna.
+- Títulos y nombres como en TMDB, con los títulos en inglés si así figuran. Si dos películas comparten título, agrega el año: "Suspiria (1977)".
+- "type" es solo el número del tipo. Una entrada por par de películas, con el tipo más específico.
+- No repitas las ya cargadas.`;
+const extractPrompt = (d, text) => `Extrae del consolidado las influencias cinematográficas de ${d.name} que tengan respaldo concreto en ese texto. No agregues nada que sepas por otro lado.
+
+Responde solo con un arreglo JSON, vacío si no hay ninguna:
+[{"target_director":"","target_movie":"","source_director":"","source_movie":"","type":"3","evidence":"frase breve del consolidado que la respalda"}]
+
+${RULES}
+
+<tipos>
+${typeText()}
+</tipos>
+<ya_cargadas formato="source_director | source_movie | target_movie | type">
+${loaded(d)}
+</ya_cargadas>
+<consolidado>
+${text}
+</consolidado>`;
+const researchPrompt = d => `Busca en la web qué directores y películas influyeron en ${d.name}, director de cine. Prioriza declaraciones propias: entrevistas, listas de favoritas (Sight & Sound, Criterion, LaCinetek, Letterboxd) y comentarios de sus películas. Incluye solo influencias que hayas visto respaldadas en un resultado de tu búsqueda, con su URL exacta. Máximo 12, las mejor documentadas.
+
+Responde solo con un arreglo JSON, vacío si no encuentras ninguna:
+[{"target_director":"${d.name.replace(/["\\]/g, "")}","target_movie":"","source_director":"","source_movie":"","type":"3","evidence":"qué dijo o qué muestra la fuente, dónde y en qué año","url":"https://..."}]
+
+${RULES}
+
+<tipos>
+${typeText()}
+</tipos>
+<ya_cargadas formato="source_director | source_movie | target_movie | type">
+${loaded(d)}
+</ya_cargadas>`;
+function parseList(text) {
+  const end = text.lastIndexOf("]");
+  for (let i = text.indexOf("["); i > -1 && i < end; i = text.indexOf("[", i + 1)) {
+    try { const v = JSON.parse(text.slice(i, end + 1)); if (Array.isArray(v) && v.every(x => x && typeof x === "object")) return v } catch {}
+  }
+  return null;
+}
+const SAMPLE_ERR = {rate_limited: "Llegaste al límite de uso por ahora. Espera un rato y prueba de nuevo.", refused: "Claude no quiso responder esto.", session_expired: "Tu sesión venció. Vuelve a entrar a Claude.", prompt_too_large: "El consolidado es demasiado largo para una sola consulta."};
+async function ask(web) {
+  const d = cur, text = $("text").value.trim();
+  if (!web && !text) return say("El consolidado está vacío. Escríbelo o investiga en la web primero.", "warn");
+  ctl = new AbortController(); busy(true);
+  const t0 = Date.now(), verb = web ? "Claude está investigando a " : "Claude está leyendo el consolidado de ";
+  const tick = () => say(`${verb}${d.name}… ${Math.round((Date.now() - t0) / 1000)} s`);
+  tick(); const timer = setInterval(tick, 1000);
+  try {
+    const r = await sample(web ? researchPrompt(d) : extractPrompt(d, text), {signal: ctl.signal, cache: false, ...web ? {webSearch: true} : {}});
+    const list = parseList(r.text);
+    if (!list) say(r.truncated ? "La respuesta quedó cortada. Prueba con un consolidado más corto." : "La respuesta no vino en el formato esperado. Prueba de nuevo.", "err");
+    else if (!list.length) say(`Sin influencias nuevas con respaldo para ${d.name}.`);
+    else {
+      const urls = new Set((r.sources || []).map(s => norm(s.url)));
+      if (web) for (const i of list) i.sure = urls.has(norm(i.url));
+      $("cMsg").textContent = ""; addCands(list, web ? "web" : "claude", d.name);
+      say(`${list.length} ${list.length === 1 ? "propuesta" : "propuestas"} para ${d.name}. Revísalas abajo.`, "ok");
+      $("cands").scrollIntoView({behavior: "smooth"});
+    }
+  } catch (e) {
+    if (e?.code === "cancelled") say("Consulta detenida.");
+    else if (["not_granted", "sampling_disabled", "not_declared", "capability_disabled"].includes(e?.code)) { sample = null; say("Esta página no tiene permiso para usar Claude. Recárgala y acepta el permiso para activarlo.", "err") }
+    else say(SAMPLE_ERR[e?.code] || "Claude no pudo responder. Prueba de nuevo.", "err");
+  }
+  clearInterval(timer); ctl = null; busy(false);
+}
+const norm = u => String(u || "").replace(/^https?:\/\/(www\.)?/, "").replace(/[?#].*$/, "").replace(/\/$/, "").toLowerCase();
+function busy(b) { $("extract").disabled = $("research").disabled = b || !sample; $("stop").hidden = !b }
+$("extract").onclick = () => ask(false);
+$("research").onclick = () => ask(true);
+$("stop").onclick = () => ctl?.abort();
+
+// ── Eventos ──
+const refilter = () => { limit = PAGE; $("list").scrollTop = 0; drawBars(); drawList() };
+FILTERS.forEach(f => $(f).addEventListener("input", refilter));
+$("bars").onclick = e => {
+  const y = +e.target.closest("button")?.dataset.y; if (!y) return;
+  const on = +$("fFrom").value === y && +$("fTo").value === y + 9;
+  $("fFrom").value = on ? "" : y; $("fTo").value = on ? "" : y + 9; refilter();
+  $("bars").querySelector(`[data-y="${y}"]`)?.focus();
+};
+$("clear").onclick = () => { FILTERS.forEach(f => $(f).tagName === "SELECT" ? $(f).selectedIndex = 0 : $(f).value = ""); refilter() };
+$("list").onclick = e => {
+  if (e.target.id === "more") { limit += PAGE; const t = $("list").scrollTop; drawList(); return void ($("list").scrollTop = t) }
+  const d = dirs.get(e.target.closest(".row")?.dataset.id); if (d) open(d);
+};
+$("dir").addEventListener("click", e => {
+  const t = e.target;
+  if (t.dataset.del) remove(t.dataset.del);
+  if (t.dataset.open) { const d = byName.get(low(t.dataset.open)); if (d) open(d) }
+});
+$("text").addEventListener("input", keepDraft);
+function dirList() { $("dirs").innerHTML = [...dirs.values()].map(d => `<option value="${esc(d.name)}">`).join("") }
+
+// ── Arranque ──
+async function start(old) {
+  busy(false);
+  claude.use("sample").then(async s => {
+    sample = s; busy(!!ctl);
+    if (!s) { $("extract").hidden = true; return }
+    const l = await s.limits().catch(() => null); $("research").hidden = !l?.webSearch;
+  });
+  mcp = await claude.use("mcp");
+  if (!mcp) return void ($("sum").textContent = "Falta el permiso para usar Supabase. Recarga la página y acéptalo.");
+  $("sum").textContent = "Leyendo Supabase…";
+  try {
+    [, , movies, types] = await Promise.all([loadDirs(), loadRels(),
+      q("select id, title, year, coalesce(director, '') as director from movies"),
+      q(`select name as type, coalesce(description, '') as "desc" from relation_types order by id`)]);
+  } catch (e) {
+    return void ($("sum").textContent = "No pude leer Supabase: " + why(e) + ". Recarga la página para reintentar.");
+  }
+  for (const m of movies) { const k = low(m.title); titles.has(k) ? titles.get(k).push(m) : titles.set(k, [m]); movieIds.set(String(m.id), m) }
+  ready = true;
+  [...new Set([...dirs.values()].flatMap(countries))].sort().forEach(c => $("fCountry").add(new Option(c, c)));
+  if (old?.f) FILTERS.forEach((f, i) => $(f).value = old.f[i]);
+  dirList(); draw();
+  if (old?.cands?.length) { cands = old.cands; seq = old.seq; cands.forEach(check); drawCands() }
+  if (old?.cur && dirs.has(old.cur)) open(dirs.get(old.cur), false);
+}
+const hot = window.claude?.hot;
+hot?.snapshot?.(() => { keepDraft(); return {f: FILTERS.map(f => $(f).value), cur: cur?.id, cands, seq} });
+if (!window.claude) $("sum").textContent = "Abre esta página en Claude para ver la base.";
+else if (hot?.ready) hot.ready(start); else start(hot?.data);
+}

@@ -10,7 +10,7 @@
 // páginas) — es el único storage compartido entre página y worker.
 
 var SYNC_URL =
-  "https://script.google.com/macros/s/AKfycbxj4NLejc7vBU17MyuJefuEA8YbjdP0czUNlGN6u96U_fYb1czZMkhUM2k_Y0gpBU0aQg/exec";
+  "https://jjhjnmkacdngppjgqqez.supabase.co/functions/v1/api";
 // Clave de acceso al webhook (ver getAppToken/setAppToken en
 // frontend/shared-engine.js): las páginas la copian a Cache Storage porque
 // acá no hay localStorage. Sin clave no se manda nada — los items quedan en
@@ -29,8 +29,9 @@ function getAppToken() {
 function apiFetch(url, options) {
   return getAppToken().then(function (token) {
     if (!token) throw new Error("falta la clave de acceso (APP_TOKEN)");
-    var sep = url.indexOf("?") === -1 ? "?" : "&";
-    return fetch(url + sep + "token=" + encodeURIComponent(token), options);
+    var opts = Object.assign({}, options);
+    opts.headers = Object.assign({}, opts.headers, { "x-app-token": encodeURIComponent(token) });
+    return fetch(url, opts);
   });
 }
 
