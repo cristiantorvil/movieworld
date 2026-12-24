@@ -1,6 +1,7 @@
 // ── API de RELATIONS para elo/relations.html ──
 // Cargar, revisar y borrar influencias entre directores sin abrir la Sheet.
 //   GET  ?action=relationsMeta                     tipos (TYPES) + nombres de DIRECTORS
+//   GET  ?action=directorsList                     DIRECTORS resumido, para filtrar por año, país, etc.
 //   GET  ?action=directorRelations&director=<n>    detail + relaciones donde aparece
 //   POST { type: 'checkRelations', items }          resuelve películas/directores sin escribir
 //   POST { type: 'addRelations', items }            agrega filas al final de RELATIONS
@@ -132,6 +133,46 @@ function _relApiKey_(o, tId, sId) {
 function handleRelationsMeta() {
   try {
     return _jsonOut_({ ok: true, types: _relApiTypes_(), directors: _relApiDirectorNames_() });
+  } catch (err) {
+    return _jsonOut_({ ok: false, error: String(err) });
+  }
+}
+
+// Un objeto por director. `years` son los años (sin repetir, en orden) de sus
+// películas en MOVIE_DIRECTORS: `year` de DIRECTORS solo trae la primera.
+function handleDirectorsList() {
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var years = {};
+    var md = ss.getSheetByName('MOVIE_DIRECTORS');
+    if (md && md.getLastRow() > 1) {
+      md.getRange(2, 1, md.getLastRow() - 1, 4).getValues().forEach(function (r) {
+        var d = String(r[1]).trim().toLowerCase(), y = Number(r[3]);
+        if (!d || !(y > 1800)) return;
+        (years[d] = years[d] || {})[y] = true;
+      });
+    }
+    var sh = ss.getSheetByName('DIRECTORS');
+    var h = _relApiHeader_(sh);
+    var n = sh.getLastRow() - 1;
+    if (n < 1) return _jsonOut_({ ok: true, directors: [] });
+    var directors = sh.getRange(2, 1, n, h.length).getValues().filter(function (row) {
+      return String(row[0]).trim();
+    }).map(function (row) {
+      var val = function (c) { var i = h.indexOf(c); return i < 0 ? '' : row[i]; };
+      var name = String(row[0]).trim();
+      return {
+        name: name,
+        years: Object.keys(years[name.toLowerCase()] || {}).map(Number).sort(function (a, b) { return a - b; }),
+        country: String(val('country')).trim(),
+        movement: String(val('movement')).trim(),
+        max: Number(val('max relations')) || 0,
+        in: Number(val('in')) || 0,
+        out: Number(val('out')) || 0,
+        hasDetail: !!String(val('detail')).trim()
+      };
+    });
+    return _jsonOut_({ ok: true, directors: directors });
   } catch (err) {
     return _jsonOut_({ ok: false, error: String(err) });
   }

@@ -138,6 +138,25 @@
   .msgs .o { color: var(--ok); }
   .pick { margin-top: 6px; }
   .pick select { padding: 6px 8px; font-size: 12px; }
+  .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .filters .pair { display: flex; gap: 6px; }
+  .filters input, .filters select { padding: 8px 10px; font-size: 13px; }
+  .filters input[type="number"] {
+    width: 100%; min-width: 0; background: var(--card); border: 1px solid var(--card-border);
+    border-radius: 10px; color: var(--text); font-family: inherit;
+  }
+  .ex-bar { display: flex; gap: 8px; align-items: center; margin: 12px 0 8px; font-size: 13px; color: var(--muted); }
+  .ex-bar span { flex: 1; }
+  .ex-list { max-height: 420px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+  .ex-item {
+    display: flex; gap: 10px; align-items: center; width: 100%; flex-shrink: 0; text-align: left; cursor: pointer;
+    background: #13151b; border: 1px solid var(--card-border); border-radius: 10px;
+    padding: 8px 10px; font: inherit; font-size: 13px; color: var(--text);
+  }
+  .ex-item:hover, .ex-item:focus-visible, .ex-item.on { border-color: var(--gold); outline: none; }
+  .ex-item .txt { flex: 1; min-width: 0; line-height: 1.4; }
+  .ex-item .m { color: var(--muted); font-size: 12px; }
+  .evidence { font-size: 12px; color: var(--muted); margin-top: 8px; line-height: 1.45; border-left: 2px solid var(--card-border); padding-left: 8px; }
   .sticky-save {
     position: sticky; bottom: 12px; display: flex; gap: 8px; align-items: center;
     background: rgba(16,17,22,0.92); border: 1px solid var(--card-border); border-radius: 12px;
@@ -168,6 +187,67 @@
       <p class="status" id="dirStatus"></p>
     </div>
 
+    <div class="section">
+      <h2>Explorar directores</h2>
+      <div class="filters">
+        <div>
+          <label for="fYearMode">Filtrar año por</label>
+          <select id="fYearMode">
+            <option value="any">Alguna película</option>
+            <option value="first">Primera película</option>
+          </select>
+        </div>
+        <div>
+          <label for="fDecade">Década</label>
+          <select id="fDecade"><option value="">Todas</option></select>
+        </div>
+        <div>
+          <label for="fFrom">Años (desde – hasta)</label>
+          <div class="pair">
+            <input type="number" id="fFrom" placeholder="1960" aria-label="Desde el año" />
+            <input type="number" id="fTo" placeholder="1969" aria-label="Hasta el año" />
+          </div>
+        </div>
+        <div>
+          <label for="fCountry">País</label>
+          <select id="fCountry"><option value="">Todos</option></select>
+        </div>
+        <div>
+          <label for="fState">Influencias</label>
+          <select id="fState">
+            <option value="">Todos</option>
+            <option value="none">Sin ninguna recibida</option>
+            <option value="ready">Con consolidado y sin cargar</option>
+            <option value="room">Con cupos libres</option>
+            <option value="full">Sin cupos libres</option>
+          </select>
+        </div>
+        <div>
+          <label for="fText">Nombre o movimiento</label>
+          <input type="text" id="fText" placeholder="Ej. New Wave" autocomplete="off" />
+        </div>
+        <div>
+          <label for="fSort">Ordenar por</label>
+          <select id="fSort">
+            <option value="room">Más cupos libres</option>
+            <option value="year">Primera película</option>
+            <option value="in">Más influencias recibidas</option>
+            <option value="out">Más influyentes</option>
+            <option value="name">Nombre</option>
+          </select>
+        </div>
+      </div>
+      <div class="ex-bar">
+        <span id="exCount" aria-live="polite">Cargando directores…</span>
+        <button class="btn small ghost" id="exClear">Limpiar filtros</button>
+      </div>
+      <div class="ex-list" id="exList"></div>
+      <p class="hint">
+        Los años salen de las películas de tu catálogo. Los cupos libres son <code>max relations</code> menos las
+        influencias ya cargadas (recibidas y dadas).
+      </p>
+    </div>
+
     <div id="dirPanel" class="hidden">
       <div class="section">
         <div class="dir-head">
@@ -190,11 +270,13 @@
         <textarea id="detail" rows="9" placeholder="Lo que vas armando con Claude: citas, fuentes, películas…"></textarea>
         <div class="row" style="margin-top:8px;">
           <button class="btn" id="saveDetailBtn">Guardar consolidado</button>
+          <button class="btn gold" id="askClaudeBtn">✨ Extraer con Claude</button>
           <button class="btn ghost" id="copyPromptBtn">📋 Copiar prompt para Claude</button>
         </div>
         <p class="status" id="detailStatus"></p>
         <p class="hint">
-          "Copiar prompt" arma un mensaje con el consolidado, los tipos y lo que ya está cargado, y le pide a Claude
+          "Extraer con Claude" lee el consolidado y te deja las influencias más abajo para revisarlas; no guarda nada
+          solo. Usa la API de Claude, que se paga por uso. "Copiar prompt" es la vía manual: arma un mensaje con el consolidado, los tipos y lo que ya está cargado, y le pide a Claude
           que devuelva las influencias en el formato de abajo. Lo pegas en el chat y la respuesta la pegas acá.
         </p>
       </div>
@@ -307,6 +389,130 @@ import {
     return String(raw).trim(); // se marca como error al revisar
   }
 
+  // ── Explorar directores ──
+  var EX_PAGE = 60;
+  var directors = [];
+  var exLimit = EX_PAGE;
+  var FILTER_IDS = ["fYearMode", "fDecade", "fFrom", "fTo", "fCountry", "fState", "fText", "fSort"];
+
+  function plain(s) {
+    return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  }
+  function countriesOf(d) {
+    return d.country.split(",").map(function (c) { return c.trim(); }).filter(Boolean);
+  }
+  function room(d) { return d.max - d.in - d.out; }
+
+  getJson({ action: "directorsList" }).then(function (d) {
+    if (!d.ok || !Array.isArray(d.directors)) throw new Error(d.error || "el backend publicado todavía no tiene directorsList");
+    directors = d.directors;
+    var countries = {}, decades = {};
+    directors.forEach(function (x) {
+      countriesOf(x).forEach(function (c) { countries[c] = true; });
+      x.years.forEach(function (y) { decades[Math.floor(y / 10) * 10] = true; });
+    });
+    Object.keys(countries).sort().forEach(function (c) { $("fCountry").add(new Option(c, c)); });
+    Object.keys(decades).sort().forEach(function (y) { $("fDecade").add(new Option(y + "s", y)); });
+    renderExplorer();
+  }).catch(function (err) {
+    $("exCount").textContent = "No se pudo cargar la lista: " + err.message;
+  });
+
+  function filteredDirectors() {
+    var mode = $("fYearMode").value, country = $("fCountry").value, state = $("fState").value;
+    var from = Number($("fFrom").value) || 0, to = Number($("fTo").value) || Infinity;
+    var text = plain($("fText").value.trim());
+    var byYear = from > 0 || to < Infinity;
+    var sort = $("fSort").value;
+    var firstYear = function (d) { return d.years.length ? d.years[0] : Infinity; };
+    var cmp = {
+      room: function (a, b) { return room(b) - room(a); },
+      year: function (a, b) { var x = firstYear(a), y = firstYear(b); return x === y ? 0 : x - y; },
+      in: function (a, b) { return b.in - a.in; },
+      out: function (a, b) { return b.out - a.out; },
+      name: function () { return 0; },
+    }[sort];
+    return directors.filter(function (d) {
+      if (byYear) {
+        var ys = mode === "first" ? d.years.slice(0, 1) : d.years;
+        if (!ys.some(function (y) { return y >= from && y <= to; })) return false;
+      }
+      if (country && countriesOf(d).indexOf(country) === -1) return false;
+      if (state === "none" && d.in > 0) return false;
+      if (state === "ready" && (d.in > 0 || !d.hasDetail)) return false;
+      if (state === "room" && room(d) <= 0) return false;
+      if (state === "full" && room(d) > 0) return false;
+      return !text || plain(d.name + " " + d.movement).indexOf(text) !== -1;
+    }).sort(function (a, b) { return cmp(a, b) || a.name.localeCompare(b.name); });
+  }
+
+  function renderExplorer() {
+    var list = $("exList");
+    list.innerHTML = "";
+    if (!directors.length) return;
+    var found = filteredDirectors();
+    $("exCount").textContent = found.length + (found.length === 1 ? " director" : " directores");
+    found.slice(0, exLimit).forEach(function (d) {
+      var b = document.createElement("button");
+      b.className = "ex-item" + (current && current.director === d.name ? " on" : "");
+      var ys = d.years, span = ys.length ? (ys[0] === ys[ys.length - 1] ? ys[0] : ys[0] + "–" + ys[ys.length - 1]) : "sin año";
+      b.innerHTML = '<span class="txt"><strong>' + esc(d.name) + '</strong><br><span class="m">' +
+        esc([span, d.country, d.movement].filter(Boolean).join(" · ")) + "</span></span>" +
+        (d.hasDetail ? '<span class="pill" title="Tiene consolidado">📝</span>' : "") +
+        '<span class="pill" title="Influencias recibidas / dadas">↓' + d.in + " ↑" + d.out + "</span>" +
+        '<span class="pill" title="Cupos libres">' + Math.max(0, room(d)) + " libres</span>";
+      b.onclick = function () {
+        $("dirInput").value = d.name;
+        loadDirector(d.name).then(function () {
+          if (current && current.director === d.name) $("dirPanel").scrollIntoView({ behavior: "smooth" });
+        });
+      };
+      list.appendChild(b);
+    });
+    if (found.length > exLimit) {
+      var more = document.createElement("button");
+      more.className = "btn small ghost";
+      more.style.flexShrink = "0";
+      more.textContent = "Ver más (" + (found.length - exLimit) + ")";
+      more.onclick = function () { exLimit += EX_PAGE; renderExplorer(); };
+      list.appendChild(more);
+    }
+  }
+
+  FILTER_IDS.forEach(function (id) {
+    $(id).addEventListener("input", function () {
+      if (id === "fDecade") {
+        var y = Number($("fDecade").value);
+        $("fFrom").value = y || "";
+        $("fTo").value = y ? y + 9 : "";
+      } else if (id === "fFrom" || id === "fTo") {
+        $("fDecade").value = "";
+      }
+      exLimit = EX_PAGE;
+      renderExplorer();
+    });
+  });
+  $("exClear").onclick = function () {
+    FILTER_IDS.forEach(function (id) {
+      var el = $(id);
+      if (el.tagName === "SELECT") el.selectedIndex = 0; else el.value = "";
+    });
+    exLimit = EX_PAGE;
+    renderExplorer();
+  };
+
+  // La lista se cargó una vez: al abrir o refrescar un director se corrigen
+  // sus contadores con lo que acaba de responder la Sheet.
+  function syncExplorer() {
+    directors.forEach(function (d) {
+      if (d.name !== current.director) return;
+      d.in = current.asTarget.length;
+      d.out = current.asSource.length;
+      d.hasDetail = !!String(current.detail || "").trim();
+    });
+    renderExplorer();
+  }
+
   // ── Abrir director ──
   function loadDirector(name) {
     name = String(name || "").trim();
@@ -370,6 +576,7 @@ import {
     renderRelList($("asTargetList"), current.asTarget, "target");
     renderRelList($("asSourceList"), current.asSource, "source");
     fillMovieList();
+    syncExplorer();
   }
 
   function refreshCurrent() {
@@ -445,6 +652,7 @@ import {
       var res = d.ok && d.results && d.results[0];
       if (!res || !res.ok) { setStatus($("detailStatus"), "Error: " + ((res && res.error) || d.error), "err"); return; }
       current.detail = $("detail").value;
+      syncExplorer();
       setStatus($("detailStatus"), "Consolidado guardado ✓", "ok");
     }).catch(function () {
       btn.disabled = false;
@@ -481,6 +689,36 @@ import {
       $("detail").value || "(vacío)",
     ].join("\n");
   }
+
+  $("askClaudeBtn").onclick = function () {
+    if (!current) return;
+    var name = current.director, detail = $("detail").value.trim();
+    if (!detail) {
+      setStatus($("detailStatus"), "El consolidado está vacío: Claude necesita ese texto para extraer influencias.", "err");
+      return;
+    }
+    var btn = $("askClaudeBtn");
+    btn.disabled = true;
+    setStatus($("detailStatus"), "Claude está leyendo el consolidado de " + name + "… puede tardar cerca de un minuto.");
+    // Sin reintentos: cada pedido se cobra.
+    postJson({ type: "claudeRelations", director: name, detail: detail }, false, 180000, 0).then(function (d) {
+      btn.disabled = false;
+      if (!d.ok || !Array.isArray(d.items)) {
+        setStatus($("detailStatus"), "Error: " + (d.error || "el backend publicado todavía no tiene esta función"), "err");
+        return;
+      }
+      if (!d.items.length) {
+        setStatus($("detailStatus"), "Claude no encontró influencias nuevas con respaldo para " + name + ".");
+        return;
+      }
+      setStatus($("detailStatus"), d.items.length + " propuestas para " + name + " ✓ — revísalas abajo antes de guardar.", "ok");
+      addCands(d.items);
+      $("candWrap").scrollIntoView({ behavior: "smooth" });
+    }).catch(function () {
+      btn.disabled = false;
+      setStatus($("detailStatus"), "No llegó la respuesta de Claude. Prueba de nuevo o usa \"Copiar prompt\".", "err");
+    });
+  };
 
   $("copyPromptBtn").onclick = function () {
     if (!current) return;
@@ -547,8 +785,18 @@ import {
     return out;
   }
 
+  function addCands(items) {
+    cands = cands.filter(function (c) { return !c.saved; }).concat(items.map(newCand));
+    renderCands();
+    return runCheck();
+  }
+
   function newCand(item) {
+    item = Object.assign({}, item);
+    var evidence = item.evidence || ""; // solo para mostrar: no va a la Sheet
+    delete item.evidence;
     return {
+      evidence: evidence,
       item: Object.assign({ target_director: "", target_movie: "", source_director: "", source_movie: "", type: "" }, item),
       check: null,
       checked: false,
@@ -562,9 +810,7 @@ import {
       alert("No encontré líneas con el formato target_director | target_movie | source_director | source_movie | tipo.");
       return;
     }
-    cands = cands.filter(function (c) { return !c.saved; }).concat(items.map(newCand));
-    renderCands();
-    runCheck();
+    addCands(items);
   };
 
   $("addManualBtn").onclick = function () {
@@ -618,6 +864,7 @@ import {
           '<div><label>Película donde se ve</label><input type="text" list="movieList" data-f="target_movie" data-dir="target_director" value="' + esc(c.item.target_movie) + '" /><div class="pick" data-pick="target"></div></div>' +
           '<div style="grid-column:1/-1;"><label>Tipo</label><select data-f="type">' + typeOpts + "</select></div>" +
         "</div>" +
+        (c.evidence ? '<div class="evidence">' + esc(c.evidence) + "</div>" : "") +
         '<div class="msgs"></div>';
 
       if (c.saved) {

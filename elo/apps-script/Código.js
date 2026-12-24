@@ -107,6 +107,10 @@ function doPost(e) {
       return handleCheckRelations(data.items || []);
     }
 
+    if (data && data.type === 'claudeRelations') {
+      return handleClaudeRelations(data.director || '', data.detail || '');
+    }
+
     if (data && data.type === 'addRelations') {
       return handleAddRelations(data.items || []);
     }
@@ -1372,6 +1376,9 @@ function doGet(e) {
   }
   if (e && e.parameter && e.parameter.action === 'relationsMeta') {
     return handleRelationsMeta();
+  }
+  if (e && e.parameter && e.parameter.action === 'directorsList') {
+    return handleDirectorsList();
   }
   if (e && e.parameter && e.parameter.action === 'directorRelations') {
     return handleDirectorRelations(e.parameter.director || '');

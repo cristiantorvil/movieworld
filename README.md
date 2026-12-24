@@ -47,14 +47,21 @@ Desde `elo/edit.html` (enlazada en la portada) — buscá por título (sin carga
 
 Desde `elo/relations.html` (enlazada en la portada como "Influencias"), sin abrir la Sheet:
 
-1. Abrí un director (o entrá con `relations.html?director=<nombre>`). Se ven sus relaciones ya cargadas (como influido y como influencia, con botón para borrar) y su consolidado (`DIRECTORS.detail`), que se puede editar y guardar ahí mismo.
-2. "Copiar prompt para Claude" arma un mensaje con el consolidado, la tabla de `TYPES` y lo ya cargado, y le pide a Claude que devuelva las influencias en este formato, una por línea:
+1. Abrí un director escribiendo su nombre o desde "Explorar directores", que filtra por año (de alguna película o de la primera en el catálogo), década, país, movimiento y estado de sus influencias (o entrá con `relations.html?director=<nombre>`). Se ven sus relaciones ya cargadas (como influido y como influencia, con botón para borrar) y su consolidado (`DIRECTORS.detail`), que se puede editar y guardar ahí mismo.
+2. "Extraer con Claude" manda el consolidado a la API de Claude y deja las influencias propuestas, cada una con la frase que la respalda, listas para el paso de revisión (no guarda nada solo). Alternativa manual: "Copiar prompt para Claude" arma un mensaje con el consolidado, la tabla de `TYPES` y lo ya cargado, y le pide a Claude que devuelva las influencias en este formato, una por línea:
    `target_director | target_movie | source_director | source_movie | tipo`
    (con 4 campos se asume el director abierto como `target_director`; el tipo puede ser el número; `Título (AAAA)` desempata remakes).
-3. Pegá la respuesta en "Pegar desde Claude" → "Revisar". Cada fila se revisa contra la Sheet (action `checkRelations`): ✔ todo resuelto, ⚠ película repetida (elegís cuál), película fuera de `MOVIES` o director fuera de `DIRECTORS` (botón para agregarlo), ✖ tipo desconocido o relación ya cargada. Solo las ✔ quedan marcadas por defecto; también se puede agregar una fila a mano.
+3. Si usaste el prompt manual, pegá la respuesta en "Pegar desde Claude" → "Revisar". En ambos casos cada fila se revisa contra la Sheet (action `checkRelations`): ✔ todo resuelto, ⚠ película repetida (elegís cuál), película fuera de `MOVIES` o director fuera de `DIRECTORS` (botón para agregarlo), ✖ tipo desconocido o relación ya cargada. Solo las ✔ quedan marcadas por defecto; también se puede agregar una fila a mano.
 4. "Guardar marcadas" (action `addRelations`) agrega las filas al final de `RELATIONS` con `target_movie_id`/`source_movie_id` ya resueltos y copia fórmulas, formato y validación de la última fila con fórmulas. Una relación ya cargada se salta, así que reintentar un guardado no duplica.
 
-El backend de esto está en `elo/apps-script/RelationsApi.js` (`relationsMeta`, `directorRelations`, `checkRelations`, `addRelations`, `deleteRelations`). El grafo se sigue regenerando a mano (ver abajo).
+El backend de esto está en `elo/apps-script/RelationsApi.js` (`relationsMeta`, `directorsList`, `directorRelations`, `checkRelations`, `addRelations`, `deleteRelations`). El grafo se sigue regenerando a mano (ver abajo).
+
+### Activar "Extraer con Claude" (una sola vez)
+
+1. Crear una API key en https://platform.claude.com. Se paga por uso, aparte de la suscripción a claude.ai; conviene ponerle un límite de gasto.
+2. En Apps Script: Configuración del proyecto → Propiedades del script → agregar `ANTHROPIC_API_KEY` con esa clave.
+
+La clave queda en Apps Script: nunca pasa por el navegador ni por el repo. El código está en `elo/apps-script/ClaudeApi.js` (`claudeRelations`); ahí se cambian el modelo y el esfuerzo.
 
 ## Cómo actualizar el grafo de directores
 
