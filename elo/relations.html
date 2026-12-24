@@ -190,18 +190,11 @@
       <h2>Explorar directores</h2>
       <div class="filters">
         <div>
-          <label for="fYearMode">Filtrar año por</label>
-          <select id="fYearMode">
-            <option value="any">Alguna película</option>
-            <option value="first">Primera película</option>
-          </select>
-        </div>
-        <div>
-          <label for="fDecade">Década</label>
+          <label for="fDecade">Década de su primera película</label>
           <select id="fDecade"><option value="">Todas</option></select>
         </div>
         <div>
-          <label for="fFrom">Años (desde – hasta)</label>
+          <label for="fFrom">Año de su primera película</label>
           <div class="pair">
             <input type="number" id="fFrom" placeholder="1960" aria-label="Desde el año" />
             <input type="number" id="fTo" placeholder="1969" aria-label="Hasta el año" />
@@ -390,7 +383,7 @@ import {
   var EX_PAGE = 60;
   var directors = [];
   var exLimit = EX_PAGE;
-  var FILTER_IDS = ["fYearMode", "fDecade", "fFrom", "fTo", "fCountry", "fState", "fText", "fSort"];
+  var FILTER_IDS = ["fDecade", "fFrom", "fTo", "fCountry", "fState", "fText", "fSort"];
 
   function plain(s) {
     return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -406,7 +399,7 @@ import {
     var countries = {}, decades = {};
     directors.forEach(function (x) {
       countriesOf(x).forEach(function (c) { countries[c] = true; });
-      x.years.forEach(function (y) { decades[Math.floor(y / 10) * 10] = true; });
+      if (x.years.length) decades[Math.floor(x.years[0] / 10) * 10] = true;
     });
     Object.keys(countries).sort().forEach(function (c) { $("fCountry").add(new Option(c, c)); });
     Object.keys(decades).sort().forEach(function (y) { $("fDecade").add(new Option(y + "s", y)); });
@@ -416,7 +409,7 @@ import {
   });
 
   function filteredDirectors() {
-    var mode = $("fYearMode").value, country = $("fCountry").value, state = $("fState").value;
+    var country = $("fCountry").value, state = $("fState").value;
     var from = Number($("fFrom").value) || 0, to = Number($("fTo").value) || Infinity;
     var text = plain($("fText").value.trim());
     var byYear = from > 0 || to < Infinity;
@@ -430,10 +423,8 @@ import {
       name: function () { return 0; },
     }[sort];
     return directors.filter(function (d) {
-      if (byYear) {
-        var ys = mode === "first" ? d.years.slice(0, 1) : d.years;
-        if (!ys.some(function (y) { return y >= from && y <= to; })) return false;
-      }
+      // El año de un director es el de su película más antigua en el catálogo.
+      if (byYear && !(d.years[0] >= from && d.years[0] <= to)) return false;
       if (country && countriesOf(d).indexOf(country) === -1) return false;
       if (state === "none" && d.in > 0) return false;
       if (state === "ready" && (d.in > 0 || !d.hasDetail)) return false;

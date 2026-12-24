@@ -5,7 +5,7 @@ Proyecto unificado de dos apps que antes vivían separadas (ELO y GRAFO), con un
 ## Estructura
 
 - `index.html` — portada, enlaza a las dos apps, a `elo/add.html`, a `elo/edit.html` y a `elo/relations.html` (carga de influencias entre directores).
-- `elo/` — **Cine Elo**: app de ranking por comparación (React, standalone), con tres modos sobre el mismo catálogo: **Vistas** (`elo/index.html`, pelis con rating), **Watchlist** (`elo/index.html?modo=watchlist`, pelis sin ver; `elo/watchlist.html` redirige ahí) y **Rewatch** (`elo/index.html?modo=rewatch`, pelis vistas marcadas para rever; se marcan con 🔁 en el Ranking de Vistas o desde "Mis pelis" en Rewatch). Rewatch tiene su propio Elo de prioridad en las columnas `rewatch`, `rw_elo`, `rw_games`, `rw_win`, `rw_loss` y `rw_ops` de MOVIES (Apps Script las crea solas al final de la hoja); sus duelos van con `target: "rw"` y nunca tocan `elo_rating`. El modo queda bloqueado hasta que un pull confirma que el backend publicado ya conoce esas columnas. Los tres modos son la misma app: mismas pantallas (Comparar, Ranking, Torneo, Resumen, Mis pelis), mismo catálogo local, misma sincronización con la Sheet y la misma cola durable de guardados — el modo solo decide qué subconjunto se muestra. `apps-script/` tiene el backend (Google Apps Script, manejado con `clasp`); `frontend/` tiene el código fuente `.jsx` y `shared-engine.js` (Elo, merge con la Sheet y cola de guardados, compartido también con add/edit). `add.html` es una página aparte (sin build, vanilla JS) para agregar una película rápido sin abrir toda la app; `edit.html` es su equivalente para corregir una peli ya cargada (rating, poster, TMDB, director, u otro campo suelto).
+- `elo/` — **Cine Elo**: app de ranking por comparación (React, standalone), con tres modos sobre el mismo catálogo: **Vistas** (`elo/index.html`, pelis con rating), **Watchlist** (`elo/index.html?modo=watchlist`, pelis sin ver; `elo/watchlist.html` redirige ahí) y **Rewatch** (`elo/index.html?modo=rewatch`, pelis vistas marcadas para rever; se marcan con 🔁 en el Ranking de Vistas o desde "Mis pelis" en Rewatch). Rewatch tiene su propio Elo de prioridad en las columnas `rewatch`, `rw_elo`, `rw_games`, `rw_win`, `rw_loss` y `rw_ops` de `movies`; sus duelos van con `target: "rw"` y nunca tocan `elo_rating`. El modo queda bloqueado hasta que un pull confirma que el backend publicado ya conoce esas columnas. Los tres modos son la misma app: mismas pantallas (Comparar, Ranking, Torneo, Resumen, Mis pelis), mismo catálogo local, misma sincronización con la base y la misma cola durable de guardados — el modo solo decide qué subconjunto se muestra. `apps-script/` es el backend viejo, de respaldo; `frontend/` tiene el código fuente `.jsx` y `shared-engine.js` (Elo, merge con la base y cola de guardados, compartido también con add/edit). `add.html` es una página aparte (sin build, vanilla JS) para agregar una película rápido sin abrir toda la app; `edit.html` es su equivalente para corregir una peli ya cargada (rating, poster, TMDB, director, u otro campo suelto).
 - `grafo/` — **Directors Graph**: grafo de influencias entre directores (notebook `grafo.ipynb` + PyVis). `lib/` son librerías JS de terceros (vis.js, tom-select); `posters/`/`profiles/` son imágenes cacheadas localmente.
 
 ## Cómo regenerar `elo/index.html`
@@ -18,56 +18,58 @@ npm install
 node build.mjs
 ```
 
-Si cambia algo en `elo/apps-script/`, el workflow `.github/workflows/apps-script.yml` lo sube solo al mergear a `main`: corre `clasp push` y publica una versión nueva en el deployment que ya usa la URL de las páginas (también se puede lanzar a mano desde Actions). Necesita la API de Apps Script activada y el secreto `CLASPRC_JSON` con el contenido de `~/.clasprc.json`. El repo manda: lo que se pegue a mano en el editor web y no esté en el repo se reemplaza en la próxima subida.
+## Base de datos
 
-## Base de datos única
+Todo vive en **Supabase** (Postgres), proyecto `movieworld`. Las migraciones están en `supabase/migrations/`.
 
-Todo (películas, ratings de Elo, relaciones entre directores, metadata curada de directores) vive en **una sola hoja de Google Sheets** ("elo", en Drive), con estos tabs:
+- `movies`: catálogo. `id` es el de TMDB como texto; las series usan `tv<id>` y las agregadas a mano, `local-<uuid>`.
+- `directors`: una ficha por director. `detail` es el consolidado; `detail_unavailable` marca que se buscó y no hay información; `listed = false` son fichas automáticas de directores que solo aparecen en una película.
+- `movie_directors`, `relations`, `relation_types`: quién dirigió qué, influencias y sus tipos.
+- `elo_snapshots` y `elo_snapshot_entries`: historial del ranking.
+- Vistas `director_stats` y `movie_stats`: lo que antes eran fórmulas de la Sheet (cupos, apariciones, influencias recibidas y dadas).
 
-- `MOVIES` — catálogo de películas (título, año, director, género, rating, id de TMDB, poster, stats de Elo, país, idioma original, duración, sinopsis, saga y productoras, y `references`/`in`/`out` calculados por fórmula).
-- `DIRECTORS` — un director por fila. `appearances`, `rating_sum`, `rating_avg`, `plays`, `year`, `max relations`, `diff`, `in`, `out`, `references` son **fórmulas nativas de Sheets** (SUMIF/COUNTIF, exactamente las mismas que tenía `directors_favs_rev.xlsx`, solo traducidas de sintaxis Excel a Sheets); `id`, `portrait_path`, `language`, `country`, `movement`, `detail` son curados a mano.
-- `RELATIONS` — relaciones de influencia entre directores. `target_director`/`target_movie`/`source_director`/`source_movie`/`type` son curados a mano; `max relations`/`target_year`/`target_movie_rating`/`source_year`/`source_movie_rating` son XLOOKUP hacia `DIRECTORS`/`MOVIES`.
-- `TYPES` — catálogo de tipos de influencia.
-- `HISTORY` — snapshots históricos del ranking de Elo.
+Las tablas no se pueden leer desde afuera. Las páginas pasan por la Edge Function `api` (`supabase/functions/api`), que responde las mismas acciones y el mismo JSON que respondía Apps Script. Se despliega con un `index.ts` que importa el del repo fijado a un commit. Usa el secreto `TMDB_API_KEY`.
 
-La hoja está compartida como "cualquiera con el enlace: lector", así que `grafo.ipynb` lee `MOVIES`/`DIRECTORS`/`RELATIONS` ya calculados directo vía export CSV (`https://docs.google.com/spreadsheets/d/<ID>/export?format=csv&gid=<gid>`), sin credenciales y sin recalcular nada en Python — el cálculo vive en la hoja, no en el notebook.
+El artifact de Influencias en Claude (código en `supabase/artifact-influencias/`) lee y guarda en la misma base con el conector de Supabase.
+
+La Google Sheet "elo" y `elo/apps-script/` quedan como respaldo de antes del 24-12-2026: ya no se usan.
 
 ## Cómo agregar una película nueva
 
-Dos formas, ambas pegan directo a la misma Sheet vía el webhook de Apps Script:
+Dos formas, ambas guardan en la misma base:
 
 - Desde la app Cine Elo (`elo/index.html`, tab "Mis pelis") — al escribir el título, busca en TMDB automáticamente y completa director/género/año/poster antes de guardar.
-- Desde `elo/add.html` (enlazada en la portada) — versión rápida standalone, sin abrir todo Cine Elo ni cargar el catálogo completo. Busca en TMDB, dejás elegir rating/veces vista opcional, y guarda. No aparece en Cine Elo hasta la próxima sincronización con la Sheet ahí (botón "restaurar desde el Sheet", o al abrir la app sin progreso local).
+- Desde `elo/add.html` (enlazada en la portada) — versión rápida standalone, sin abrir todo Cine Elo ni cargar el catálogo completo. Busca en TMDB, dejás elegir rating/veces vista opcional, y guarda. Aparece en Cine Elo en la próxima sincronización.
 
 ## Cómo corregir una película ya cargada
 
-Desde `elo/edit.html` (enlazada en la portada) — buscá por título (sin cargar el catálogo completo, usa el action `searchMovies` del backend) y editá rating dorado, poster, director o cualquier otra columna suelta vía `setField`. Si el match de TMDB está mal (título equivocado, poster que no corresponde), poné el ID correcto de TMDB y usá "Resync": trae de nuevo director/género/poster/país/etc. desde ese ID (`fixTmdbMatch`), igual que se usó para corregir varios matches mal hechos durante la auditoría inicial.
+Desde `elo/edit.html` (enlazada en la portada) — buscá por título y editá rating dorado, poster, director o cualquier otra columna suelta (`setFields`). Si el match de TMDB está mal (título equivocado, poster que no corresponde), poné el ID correcto de TMDB y usá "Resync": trae de nuevo director/género/poster/país/etc. desde ese ID (`fixTmdbMatch`), igual que se usó para corregir varios matches mal hechos durante la auditoría inicial.
 
 ## Cómo cargar influencias entre directores
 
-Desde `elo/relations.html` (enlazada en la portada como "Influencias"), sin abrir la Sheet:
+Desde `elo/relations.html` (enlazada en la portada como "Influencias"):
 
-1. Abrí un director escribiendo su nombre o desde "Explorar directores", que filtra por año (de alguna película o de la primera en el catálogo), década, país, movimiento y estado de sus influencias (o entrá con `relations.html?director=<nombre>`). Se ven sus relaciones ya cargadas (como influido y como influencia, con botón para borrar) y su consolidado (`DIRECTORS.detail`), que se puede editar y guardar ahí mismo.
-2. "Copiar prompt para Claude" arma un mensaje con el consolidado, la tabla de `TYPES` y lo ya cargado, y le pide a Claude que devuelva las influencias en este formato, una por línea:
+1. Abrí un director escribiendo su nombre o desde "Explorar directores", que filtra por año o década de su película más antigua en el catálogo, país, movimiento y estado de sus influencias (o entrá con `relations.html?director=<nombre>`). Se ven sus relaciones ya cargadas (como influido y como influencia, con botón para borrar) y su consolidado (`directors.detail`), que se puede editar y guardar ahí mismo.
+2. "Copiar prompt para Claude" arma un mensaje con el consolidado, los tipos de influencia y lo ya cargado, y le pide a Claude que devuelva las influencias en este formato, una por línea:
    `target_director | target_movie | source_director | source_movie | tipo`
    (con 4 campos se asume el director abierto como `target_director`; el tipo puede ser el número; `Título (AAAA)` desempata remakes).
-3. Pegá la respuesta en "Pegar desde Claude" → "Revisar". Cada fila se revisa contra la Sheet (action `checkRelations`): ✔ todo resuelto, ⚠ película repetida (elegís cuál), película fuera de `MOVIES` o director fuera de `DIRECTORS` (botón para agregarlo), ✖ tipo desconocido o relación ya cargada. Solo las ✔ quedan marcadas por defecto; también se puede agregar una fila a mano.
-4. "Guardar marcadas" (action `addRelations`) agrega las filas al final de `RELATIONS` con `target_movie_id`/`source_movie_id` ya resueltos y copia fórmulas, formato y validación de la última fila con fórmulas. Una relación ya cargada se salta, así que reintentar un guardado no duplica.
+3. Pegá la respuesta en "Pegar desde Claude" → "Revisar". Cada fila se revisa contra la base (action `checkRelations`): ✔ todo resuelto, ⚠ película repetida (elegís cuál), película o director que no está en la base (botón para agregarlo), ✖ tipo desconocido o relación ya cargada. Solo las ✔ quedan marcadas por defecto; también se puede agregar una fila a mano.
+4. "Guardar marcadas" (action `addRelations`) las guarda con los ids de película ya resueltos. Una relación ya cargada se salta, así que reintentar un guardado no duplica.
 
-El backend de esto está en `elo/apps-script/RelationsApi.js` (`relationsMeta`, `directorsList`, `directorRelations`, `checkRelations`, `addRelations`, `deleteRelations`). El grafo se sigue regenerando a mano (ver abajo).
+El backend de esto está en `supabase/functions/api/relations.ts` (`relationsMeta`, `directorsList`, `directorRelations`, `checkRelations`, `addRelations`, `deleteRelations`). El grafo se sigue regenerando a mano (ver abajo).
 
 ## Cómo actualizar el grafo de directores
 
-Correr `grafo/grafo.ipynb` de punta a punta (lee la hoja "elo" en vivo, recalcula todo, regenera `grafo/index.html`). Es un paso manual — no está automatizado a propósito, ya que también implica bajar posters/retratos nuevos.
+Correr `grafo/grafo.ipynb` de punta a punta (lee la base en vivo y pide la clave de la app; recalcula todo, regenera `grafo/index.html`). Es un paso manual — no está automatizado a propósito, ya que también implica bajar posters/retratos nuevos.
 
-## Clave de acceso al webhook
+## Clave de acceso
 
-La URL del webhook de Apps Script está en el HTML de las páginas, así que el backend exige una contraseña en cada pedido (`?token=...`) y rechaza todo lo demás con `{ok:false, error:"unauthorized"}`. La contraseña vive en la Script Property `APP_TOKEN` y **nunca** se commitea.
+El backend exige una contraseña en cada pedido (encabezado `x-app-token`) y rechaza lo demás con `{ok:false, error:"unauthorized"}`. En la base solo se guarda su hash (`app.acceso`); **nunca** se commitea.
 
-- **Primera vez:** mientras `APP_TOKEN` está vacía, la primera contraseña que se escribe en la app (mínimo 6 caracteres) queda fijada. No hace falta ningún paso en el editor.
-- **En cada navegador:** la app pide la contraseña una sola vez y la guarda (`localStorage`, más Cache Storage para el Service Worker). Si es incorrecta, la vuelve a pedir; los guardados pendientes quedan en la cola y salen solos después.
-- **Cambiarla u olvidada:** en Apps Script, Configuración del proyecto → Propiedades del script, borrar `APP_TOKEN` (o ver ahí la actual). La próxima contraseña que se escriba pasa a ser la nueva. `generarAppToken()` sigue disponible para poner una aleatoria.
-- Las llamadas pasan por un envoltorio de `fetch` en `elo/frontend/shared-engine.js`, así que el código nuevo que llame al webhook no tiene que hacer nada especial.
+- **En cada navegador:** la app la pide una sola vez y la guarda. Si es incorrecta, la vuelve a pedir; los guardados pendientes quedan en la cola y salen solos después.
+- **Primera vez:** con `app.acceso` vacía, la clave se valida contra el Apps Script viejo, para seguir usando la misma.
+- **Cambiarla:** `update app.acceso set hash = extensions.crypt('clave nueva', extensions.gen_salt('bf', 10));`
+- El código que llame al backend no hace nada especial: `elo/frontend/shared-engine.js` agrega la clave a cada `fetch`.
 
 ## Sync con GitHub
 

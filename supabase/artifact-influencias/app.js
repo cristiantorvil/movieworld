@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
 const plain = s => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
 const low = s => String(s ?? "").trim().toLowerCase();
-const FILTERS = ["fMode", "fFrom", "fTo", "fCountry", "fState", "fText", "fSort"];
+const FILTERS = ["fFrom", "fTo", "fCountry", "fState", "fText", "fSort"];
 const PAGE = 60;
 
 let mcp = null, sample = null;
@@ -59,10 +59,8 @@ const countries = d => d.country.split(",").map(c => c.trim()).filter(Boolean);
 // ── Explorador ──
 function pass(d, skipYear) {
   const from = +$("fFrom").value || 0, to = +$("fTo").value || Infinity, st = $("fState").value, t = plain($("fText").value);
-  if (!skipYear && (from || to < Infinity)) {
-    const ys = $("fMode").value === "first" ? d.years.slice(0, 1) : d.years;
-    if (!ys.some(y => y >= from && y <= to)) return false;
-  }
+  // El año de un director es el de su película más antigua en el catálogo.
+  if (!skipYear && (from || to < Infinity) && !(d.years[0] >= from && d.years[0] <= to)) return false;
   if ($("fCountry").value && !countries(d).includes($("fCountry").value)) return false;
   if (st === "none" && got(d).length) return false;
   if (st === "ready" && (got(d).length || !has[d.id])) return false;
@@ -71,12 +69,11 @@ function pass(d, skipYear) {
   return !t || plain(d.name + " " + d.movement).includes(t);
 }
 function drawBars() {
-  const by = new Map(), first = $("fMode").value === "first";
-  for (const d of dirs.values()) if (pass(d, true))
-    for (const y of new Set((first ? d.years.slice(0, 1) : d.years).map(y => Math.floor(y / 10) * 10))) {
-      const b = by.get(y) || [0, 0]; b[0]++; if (got(d).length) b[1]++; by.set(y, b);
+  const by = new Map();
+  for (const d of dirs.values()) if (d.years.length && pass(d, true)) {
+      const y = Math.floor(d.years[0] / 10) * 10, b = by.get(y) || [0, 0]; b[0]++; if (got(d).length) b[1]++; by.set(y, b);
     }
-  const all = [...dirs.values()].flatMap(d => d.years);
+  const all = [...dirs.values()].flatMap(d => d.years.slice(0, 1));
   if (!all.length) return;
   const lo = Math.floor(all.reduce((a, b) => Math.min(a, b)) / 10) * 10, hi = all.reduce((a, b) => Math.max(a, b));
   const max = Math.max(1, ...[...by.values()].map(b => b[0])), sel = +$("fTo").value - 9 === +$("fFrom").value ? +$("fFrom").value : 0;

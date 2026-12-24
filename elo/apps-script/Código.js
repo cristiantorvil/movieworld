@@ -1373,9 +1373,6 @@ function doGet(e) {
   if (e && e.parameter && e.parameter.action === 'relationsMeta') {
     return handleRelationsMeta();
   }
-  if (e && e.parameter && e.parameter.action === 'directorsList') {
-    return handleDirectorsList();
-  }
   if (e && e.parameter && e.parameter.action === 'directorRelations') {
     return handleDirectorRelations(e.parameter.director || '');
   }
