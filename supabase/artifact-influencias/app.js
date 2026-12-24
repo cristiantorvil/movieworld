@@ -6,7 +6,7 @@ const plain = s => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, 
 const low = s => String(s ?? "").trim().toLowerCase();
 const FILTERS = ["fFrom", "fTo", "fCountry", "fState", "fText", "fSort"];
 const PAGE = 60;
-const HIERARCHY = ["Narrative influence", "Technical influence", "General influence", "Specific reference", "Formative director", "Favorite movie", "Conscious rejection", "Critical analysis"];
+const HIERARCHY = ["Narrative influence", "Technical influence", "General influence", "Formative director", "Specific reference", "Favorite movie", "Conscious rejection", "Critical analysis"];
 
 let mcp = null, sample = null, guides = {};
 let base = [], movies = [], types = [], has = {};
