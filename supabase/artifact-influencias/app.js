@@ -351,17 +351,64 @@ async function undoCand(c) {
   catch (e) { c.msg = `No se deshizo: ${why(e)}.` }
   c.busy = false; cands.filter(o => !o.done).forEach(check); draw(); cands.includes(c) && drawCands();
 }
-// Formato de los consolidados: "N Director — Tipo(s)", y un punto por línea. Lo propuesto por Claude no se anota como declarado.
-function blocks(l, text) {
-  const seen = plain(text), by = new Map();
-  for (const c of l) by.set(c.source_director, [...by.get(c.source_director) || [], c]);
-  return [...by].map(([name, x]) => {
-    const rows = [...new Set(x.flatMap(c => c.points.filter(p => !p.text || !seen.includes(plain(p.text))).map(p => `- ${!c.source_movie || c.inferred.includes("source_movie") ? "(general)" : c.source_movie} — ${[p.text, p.source || p.url].filter(Boolean).join(" — ")}${c.target_movie && !c.inferred.includes("target_movie") ? ` [${c.target_movie}]` : ""}${c.sure ? "" : " ⚑ unverified source"}`)))];
-    const has = new Set(x.map(c => c.type.replace(/^\d+-/, "")));
-    return {n: rows.length, text: `${rows.length} ${name} — ${HIERARCHY.filter(h => has.has(h)).join("/") || "[TIPO PENDIENTE ⚑]"}\n${rows.join("\n")}`};
-  }).filter(b => b.n).sort((a, b) => b.n - a.n).map(b => b.text).join("\n\n");
+// Formato de los consolidados: "N Director — Tipo(s)", y un punto por línea.
+const HEAD = /^([\s#*_]*)(\d+)(\s*⚑?\s+(?:—\s+)?)(\S.*?)(\s+—\s*)(.*)$/;
+const STOP = /^\s*(#|\[|---|={3}|(sources?|fuentes?|notas?|notes?|pendientes?|resumen|total)\b[^—]*:?\s*$)/i;
+const TYPE = String.raw`(?:\d\s*-\s*)?(?:Narrative|Technical|General|Formative|Specific|Favou?rite|Conscious|Critical)(?:\s+(?:influence|reference|director|movie|rejection|analysis))?`;
+const TYPES = new RegExp(`^(Tipo\\s+)?(${TYPE}(?:\\s*/\\s*${TYPE})*)`, "i");
+const word = t => t.replace(/^\d\s*-\s*/, "").slice(0, 4).toLowerCase();
+const rank = t => HIERARCHY.findIndex(h => word(h) === word(t));
+// Un encabezado es de este director si trae su nombre completo, o solo el apellido cuando no hay otro con ese apellido.
+function sameName(head, name) {
+  const h = plain(head.replace(/\(.*?\)|⚑/g, " ")), n = plain(name);
+  return h === n || (h.length > 3 && n.endsWith(" " + h) && [...dirs.values()].filter(d => plain(d.name) === h || plain(d.name).endsWith(" " + h)).length === 1);
 }
-// Agrega al final de lo que haya en la base, sin reemplazarlo. Un borrador sin guardar sigue siendo borrador, con lo nuevo al final.
+function addTypes(rest, news) {
+  const m = rest.match(TYPES);
+  if (!m) return /^\[TIPO PENDIENTE/i.test(rest) && news.length ? `${news.join("/")}/${rest}` : null;
+  const sep = /\s\/\s/.test(m[2]) ? " / " : "/", l = m[2].split(/\s*\/\s*/), num = /^\d/.test(l[0]);
+  for (const t of news) {
+    if (l.some(o => word(o) === word(t))) continue;
+    const at = l.findIndex(o => rank(o) > rank(t)), full = num ? types.find(x => word(x.type) === word(t))?.type || t : t;
+    l.splice(at < 0 ? l.length : at, 0, full);
+  }
+  return (m[1] || "") + l.join(sep) + rest.slice(m[0].length);
+}
+// Devuelve el texto con los hallazgos dentro del bloque de cada director; quien no tenga bloque recibe uno nuevo. Nunca quita ni mueve líneas.
+function merge(text, l) {
+  const seen = plain(text), by = new Map(), fresh = [];
+  for (const c of l) by.set(c.source_director, [...by.get(c.source_director) || [], c]);
+  const lines = isNa(text) || !text.trim() ? [] : text.trimEnd().split("\n");
+  const isHead = x => { const m = x.match(HEAD); return m && (TYPES.test(m[6]) || /^\[TIPO/i.test(m[6]) || /(influence|director|movie|reference|rejection|analysis)\b/i.test(m[6])) ? m : null };
+  for (const [name, x] of by) {
+    // Lo propuesto por Claude no se anota como declarado.
+    const rows = [...new Set(x.flatMap(c => c.points.filter(p => !p.text || !seen.includes(plain(p.text))).map(p => `${!c.source_movie || c.inferred.includes("source_movie") ? "(general)" : c.source_movie} — ${[p.text, p.source || p.url].filter(Boolean).join(" — ")}${c.target_movie && !c.inferred.includes("target_movie") ? ` [${c.target_movie}]` : ""}${c.sure ? "" : " ⚑ unverified source"}`.replace(/\s*\n\s*/g, " "))))];
+    if (!rows.length) continue;
+    const has = new Set(x.map(c => c.type.replace(/^\d+-/, ""))), news = HIERARCHY.filter(h => has.has(h));
+    let at = -1, head;
+    for (let k = 0; k < lines.length && at < 0; k++) {
+      const m = isHead(lines[k]);
+      if (m && sameName(m[4], name)) { const t = addTypes(m[6], news); if (t !== null) { at = k; head = m[1] + (+m[2] + rows.length) + m[3] + m[4] + m[5] + t } }
+    }
+    if (at < 0) { fresh.push({n: rows.length, text: `${rows.length} ${name} — ${news.join("/") || "[TIPO PENDIENTE ⚑]"}\n${rows.map(r => "- " + r).join("\n")}`}); continue }
+    const cr = lines[at].endsWith("\r") ? "\r" : "";
+    let end = at + 1, last = at, mark = null, bullet = false;
+    for (; end < lines.length && !isHead(lines[end]) && !STOP.test(lines[end]); end++) {
+      const b = lines[end].match(/^\s*[-•*–]\s+/);
+      if (b) { mark = b[0]; last = end; bullet = true }
+      else if (!lines[end].trim()) bullet = false;
+      else if (bullet || mark === null) last = end;
+    }
+    lines[at] = head;
+    lines.splice(last + 1, 0, ...rows.map(r => (mark ?? (last > at ? "" : "- ")) + r + cr));
+  }
+  if (!fresh.length) return lines.join("\n");
+  const add = fresh.sort((a, b) => b.n - a.n).map(b => b.text).join("\n\n");
+  // Los bloques nuevos van tras el último bloque, antes de una lista final de fuentes.
+  let k = lines.findLastIndex(isHead), end = lines.length;
+  if (k >= 0) { const z = lines.findIndex((x, n) => n > k && /^\s*(sources?|fuentes?)\b[^—]*:?\s*$/i.test(x)); if (z > 0) end = z }
+  return [lines.slice(0, end).join("\n").trimEnd(), add, lines.slice(end).join("\n")].filter(Boolean).join("\n\n");
+}
 async function append(d, l) {
   const note = (t, c) => { $("cMsg").textContent = t; $("cMsg").className = "msg " + c };
   const show = (now, fix) => {
@@ -373,26 +420,26 @@ async function append(d, l) {
   note("Guardando los hallazgos en el consolidado…", ""); $("save").disabled = $("toText").disabled = true;
   try {
     const [row] = await q(`select coalesce(detail, '') as detail, detail_unavailable as nd from directors where id = ${+d.id}`);
-    const t = blocks(l, row.detail);
-    if (t) {
-      const add = `[Claude web research ${new Date().toLocaleDateString("sv")}]\n${t}`, tail = "\n\n" + add;
-      const [n] = await q(`update directors set detail = case when coalesce(detail, '') = '' then ${lit(add)} else rtrim(detail, E' \\n\\r\\t') || ${lit(tail)} end, detail_unavailable = false
-        where id = ${+d.id} and length(coalesce(detail, '')) + ${tail.length} <= 100000 returning detail`);
-      if (!n) { note("El consolidado llegó a su máximo de 100.000 caracteres, así que no agregué los hallazgos.", "err"); return }
-      show(n.detail, v => !v.trim() || isNa(v) ? add : v.trimEnd() + tail);
+    const full = merge(row.detail, l), news = full !== row.detail.trimEnd();
+    if (news) {
+      if (full.length > 100000) return note("El consolidado llegó a su máximo de 100.000 caracteres, así que no agregué los hallazgos.", "err");
+      // Si alguien lo cambió entre la lectura y esto, no se guarda nada encima.
+      const n = await q(`update directors set detail = ${lit(full)}, detail_unavailable = false where id = ${+d.id} and coalesce(detail, '') = coalesce(${lit(row.detail)}, '') returning id`);
+      if (!n.length) return note("El consolidado cambió mientras guardaba. Los hallazgos siguen aquí: usa el botón para reintentar.", "err");
+      const drafted = new Map();
+      show(full, v => { const r = merge(v, l); drafted.set(r, v); return r });
       toast(`Hallazgos agregados al consolidado de ${d.name}`, async () => {
         try {
-          // Solo se deshace si nadie cambió el texto entre medio.
-          const u = await q(`update directors set detail = ${lit(row.detail)}, detail_unavailable = ${!!row.nd} where id = ${+d.id} and detail = ${lit(n.detail)} returning id`);
+          const u = await q(`update directors set detail = ${row.detail ? lit(row.detail) : "null"}, detail_unavailable = ${!!row.nd} where id = ${+d.id} and detail = ${lit(full)} returning id`);
           if (!u.length) return note("El consolidado cambió después, así que no lo toqué. Puedes borrar lo agregado a mano.", "warn");
           l.forEach(c => c.noted = false);
-          show(row.detail || (row.nd ? "n/a" : ""), v => v.endsWith(tail) ? v.slice(0, -tail.length) : v === add ? "" : v);
+          show(row.detail || (row.nd ? "n/a" : ""), v => drafted.get(v) ?? v);
           note("Saqué los hallazgos del consolidado.", ""); tally();
         } catch (e) { note(`No se deshizo: ${why(e)}.`, "err") }
       });
     }
     l.forEach(c => c.noted = true);
-    note(t ? `Hallazgos guardados en el consolidado de ${d.name}.` : "Todo lo encontrado ya estaba en el consolidado.", "ok");
+    note(news ? `Hallazgos guardados en el consolidado de ${d.name}.` : "Todo lo encontrado ya estaba en el consolidado.", "ok");
   } catch (e) { note(`No pude guardar los hallazgos en el consolidado: ${why(e)}. Siguen aquí: usa el botón para reintentar.`, "err") }
   finally { $("save").disabled = $("toText").disabled = false; tally() }
 }

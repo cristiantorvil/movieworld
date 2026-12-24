@@ -101,7 +101,7 @@ a{color:var(--gold)}
         <textarea id="text" aria-label="Consolidado" placeholder="Citas, fuentes y películas de este director"></textarea>
         <div class="acts"><button id="save">Guardar consolidado</button><button class="main" id="extract">Extraer con Claude</button><button class="main" id="research" hidden>Investigar en la web</button><button id="stop" hidden>Detener</button><button id="manual">Agregar a mano</button></div>
         <p class="msg" id="msg" aria-live="polite"></p>
-        <p class="mut">Claude usa los límites de tu plan. Investigar gasta más que extraer. Lo que encuentra al investigar se agrega solo al final del consolidado. Si no encuentra nada y está vacío, queda en "n/a".</p></div>
+        <p class="mut">Claude usa los límites de tu plan. Investigar gasta más que extraer. Lo que encuentra al investigar se agrega solo al consolidado, en el bloque de cada director. Si no encuentra nada y está vacío, queda en "n/a".</p></div>
     </div>
     <div class="panel" id="cands" hidden><div class="bar"><h3 id="cT" style="margin:0"></h3><button id="drop">Cerrar lista</button></div>
       <button id="toText" hidden style="width:100%"></button><p class="msg" id="cMsg" aria-live="polite"></p>
