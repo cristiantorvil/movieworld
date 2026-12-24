@@ -6,7 +6,7 @@ Proyecto unificado de dos apps que antes vivían separadas (ELO y GRAFO), con un
 
 - `index.html` — portada, enlaza a las dos apps, a `elo/add.html`, a `elo/edit.html` y a `elo/relations.html` (carga de influencias entre directores).
 - `elo/` — **Cine Elo**: app de ranking por comparación (React, standalone), con tres modos sobre el mismo catálogo: **Vistas** (`elo/index.html`, pelis con rating), **Watchlist** (`elo/index.html?modo=watchlist`, pelis sin ver; `elo/watchlist.html` redirige ahí) y **Rewatch** (`elo/index.html?modo=rewatch`, pelis vistas marcadas para rever; se marcan con 🔁 en el Ranking de Vistas o desde "Mis pelis" en Rewatch). Rewatch tiene su propio Elo de prioridad en las columnas `rewatch`, `rw_elo`, `rw_games`, `rw_win`, `rw_loss` y `rw_ops` de `movies`; sus duelos van con `target: "rw"` y nunca tocan `elo_rating`. El modo queda bloqueado hasta que un pull confirma que el backend publicado ya conoce esas columnas. Los tres modos son la misma app: mismas pantallas (Comparar, Ranking, Torneo, Resumen, Mis pelis), mismo catálogo local, misma sincronización con la base y la misma cola durable de guardados — el modo solo decide qué subconjunto se muestra. `apps-script/` es el backend viejo, de respaldo; `frontend/` tiene el código fuente `.jsx` y `shared-engine.js` (Elo, merge con la base y cola de guardados, compartido también con add/edit). `add.html` es una página aparte (sin build, vanilla JS) para agregar una película rápido sin abrir toda la app; `edit.html` es su equivalente para corregir una peli ya cargada (rating, poster, TMDB, director, u otro campo suelto).
-- `grafo/` — **Directors Graph**: grafo de influencias entre directores (notebook `grafo.ipynb` + PyVis). `lib/` son librerías JS de terceros (vis.js, tom-select); `posters/`/`profiles/` son imágenes cacheadas localmente.
+- `grafo/` — **Directors Graph**: grafo de influencias entre directores, en vivo desde la base (vis-network). `lib/` son librerías JS de terceros (vis.js, tom-select); `posters/`/`profiles/` son imágenes cacheadas localmente.
 
 ## Cómo regenerar `elo/index.html`
 
@@ -64,11 +64,15 @@ Desde `elo/relations.html` (enlazada en la portada como "Influencias"):
 3. Pegá la respuesta en "Pegar desde Claude" → "Revisar". Cada fila se revisa contra la base (action `checkRelations`): ✔ todo resuelto, ⚠ película repetida (elegís cuál), película o director que no está en la base (botón para agregarlo), ✖ tipo desconocido o relación ya cargada. Solo las ✔ quedan marcadas por defecto; también se puede agregar una fila a mano.
 4. "Guardar marcadas" (action `addRelations`) las guarda con los ids de película ya resueltos. Una relación ya cargada se salta, así que reintentar un guardado no duplica.
 
-El backend de esto está en `supabase/functions/api/relations.ts` (`relationsMeta`, `directorsList`, `directorRelations`, `checkRelations`, `addRelations`, `deleteRelations`). El grafo se sigue regenerando a mano (ver abajo).
+El backend de esto está en `supabase/functions/api/relations.ts` (`relationsMeta`, `directorsList`, `directorRelations`, `checkRelations`, `addRelations`, `deleteRelations`). El grafo se actualiza solo (ver abajo).
 
-## Cómo actualizar el grafo de directores
+## Cómo se actualiza el grafo de directores
 
-Correr `grafo/grafo.ipynb` de punta a punta (lee la base en vivo y pide la clave de la app; recalcula todo, regenera `grafo/index.html`). Es un paso manual — no está automatizado a propósito, ya que también implica bajar posters/retratos nuevos.
+Solo. `grafo/index.html` pide los datos a la base cada vez que se abre (acción `grafoPublico`, en `supabase/functions/api/grafo.ts`), así que una influencia nueva aparece en menos de dos minutos. `grafo/datos.js` los convierte en nodos y aristas, y las fotos vienen directo de TMDB.
+
+- `grafoPublico` es la única acción sin clave: devuelve solo lo que el grafo muestra (nombres, años, países, géneros, imágenes, tamaños y conexiones), sin ratings ni consolidados.
+- `grafo/datos.json` es una copia de reserva para cuando la base no responde. Se refresca guardando ahí la respuesta de `grafoPublico`.
+- `grafo/grafo.ipynb`, `posters/` y `profiles/` son la versión anterior, que se corría a mano: la página ya no los usa.
 
 ## Clave de acceso
 

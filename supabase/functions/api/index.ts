@@ -1,8 +1,10 @@
 // Backend de MovieWorld: reemplaza al Apps Script de la Sheet con las mismas acciones y el mismo JSON.
-// No usa JWT de Supabase: exige la clave de la app en el encabezado x-app-token (ver autorizado).
+// No usa JWT de Supabase: exige la clave de la app en el encabezado x-app-token (ver autorizado),
+// salvo grafoPublico.
 // deno-lint-ignore-file no-explicit-any
 import { sql, str } from "./db.ts";
 import * as movies from "./movies.ts";
+import { publicGraph } from "./grafo.ts";
 import * as relations from "./relations.ts";
 import * as tmdb from "./tmdb.ts";
 
@@ -80,10 +82,13 @@ async function post(d: any, allowCreate: boolean): Promise<unknown> {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   try {
+    const p = Object.fromEntries(new URL(req.url).searchParams);
+    if (req.method === "GET" && p.action === "grafoPublico") {
+      return new Response(await publicGraph(), { headers: { ...HEADERS, "Cache-Control": "public, max-age=60" } });
+    }
     if (!(await autorizado(decodeURIComponent(str(req.headers.get("x-app-token")))))) {
       return json({ ok: false, error: "unauthorized", msg: "Clave de acceso inválida o ausente." });
     }
-    const p = Object.fromEntries(new URL(req.url).searchParams);
     const out = req.method === "POST" ? await post(await req.json(), p.allowCreate === "1") : await get(p);
     return out instanceof ReadableStream ? new Response(out, { headers: HEADERS }) : json(out);
   } catch (e) {
