@@ -89,13 +89,14 @@ function drawBars() {
   $("bars").classList.toggle("sel", !!sel);
 }
 function drawList() {
-  const first = d => d.years[0] || 9999;
+  const first = d => d.years[0] || 9999, waiting = new Map();
+  for (const c of cands) if (!c.done && c.owner != null) waiting.set(+c.owner, (waiting.get(+c.owner) || 0) + 1);
   const cmp = {room: (a, b) => room(b) - room(a), year: (a, b) => first(a) - first(b), in: (a, b) => got(b).length - got(a).length, out: (a, b) => gave(b).length - gave(a).length, name: () => 0}[$("fSort").value];
   const f = [...dirs.values()].filter(d => pass(d)).sort((a, b) => cmp(a, b) || a.name.localeCompare(b.name));
   $("count").textContent = f.length.toLocaleString("es-CL") + (f.length === 1 ? " director" : " directores");
   $("list").innerHTML = f.slice(0, limit).map(d => {
     const y = d.years, span = y.length ? y[0] === y.at(-1) ? y[0] : y[0] + "–" + y.at(-1) : "sin año";
-    return `<button class="row" data-id="${esc(d.id)}" aria-current="${cur?.id === d.id}"><strong>${esc(d.name)}</strong><span class="mut">${esc([span, d.country, has[d.id] ? "con consolidado" : d.nd ? "sin información" : ""].filter(Boolean).join(" · "))}</span><span class="r">${got(d).length} recibidas<br><span class="mut">${Math.max(0, room(d))} libres</span></span></button>`;
+    return `<button class="row" data-id="${esc(d.id)}" aria-current="${cur?.id === d.id}"><strong>${esc(d.name)}</strong><span class="mut">${esc([span, d.country, has[d.id] ? "con consolidado" : d.nd ? "sin información" : "", waiting.has(+d.id) ? `${waiting.get(+d.id)} por revisar` : ""].filter(Boolean).join(" · "))}</span><span class="r">${got(d).length} recibidas<br><span class="mut">${Math.max(0, room(d))} libres</span></span></button>`;
   }).join("") + (f.length > limit ? `<button id="more" style="margin:10px 0">Ver más (${f.length - limit})</button>` : "") + (f.length ? "" : `<p class="mut" style="padding:16px 8px">Ningún director calza con estos filtros.</p>`);
 }
 function draw() {
@@ -140,7 +141,8 @@ async function open(d, scroll = true) {
   cur = d; saved = "";
   $("empty").hidden = true; $("dir").hidden = false;
   $("dName").textContent = d.name;
-  drawRels(); drawList(); loadMovies(d);
+  $("cMsg").textContent = "";
+  drawRels(); drawList(); drawCands(); loadMovies(d);
   $("text").disabled = true; $("text").value = "";
   if (!ctl) say("Leyendo el consolidado…");
   if (scroll) $("detail").scrollIntoView({behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth"});
@@ -239,7 +241,7 @@ function check(c) {
   const k = key(c, c.t.id, c.s.id), type = normType(c.type);
   const dup = got({name: c.target_director}).find(r => key(r, r.target_movie_id, r.source_movie_id) === k);
   if (dup) (dup.type === type ? e : w).push(dup.type === type ? "Ya está cargada." : `Ya existe con el tipo "${dup.type || "sin tipo"}".`);
-  if (cands.some(o => o !== c && o.n < c.n && o.t && key(o, o.t.id, o.s.id) === k && normType(o.type) === type)) e.push("Está repetida en esta lista.");
+  if (cands.some(o => o !== c && o.owner === c.owner && o.n < c.n && o.t && key(o, o.t.id, o.s.id) === k && normType(o.type) === type)) e.push("Está repetida en esta lista.");
   if (c.origin === "web" && !c.sure) w.push("La fuente no aparece entre los resultados de la búsqueda: revísala.");
   for (const f of c.inferred) w.push(`"${c[f]}" la propuso Claude: la fuente no la declara.`);
   if (c.flag) w.push(`Duda: ${c.flag}`);
@@ -247,16 +249,18 @@ function check(c) {
 }
 const pointsOf = i => (Array.isArray(i.points) ? i.points : i.evidence ? [{text: i.evidence, url: i.url}] : [])
   .map(p => ({text: String(p?.text || "").trim(), source: String(p?.source || "").trim(), url: String(p?.url || "").trim()})).filter(p => p.text || p.source);
-function addCands(items, origin, director) {
+// Cada director tiene su propia lista: las de otros siguen guardadas y vuelven al abrirlos.
+const mine = c => !!cur && (c.owner == null || +c.owner === +cur.id);
+function addCands(items, origin, d) {
   for (const i of items) {
-    const c = {n: ++seq, origin, sure: !!i.sure, points: pointsOf(i), flag: String(i.flag || "").trim()};
+    const c = {n: ++seq, owner: d.id, origin, sure: !!i.sure, points: pointsOf(i), flag: String(i.flag || "").trim()};
     c.evidence = c.points.map(p => [p.text, p.source].filter(Boolean).join(" — ")).join("\n"); c.url = c.points.find(p => p.url)?.url || "";
     for (const f of ["target_director", "target_movie", "source_director", "source_movie"]) c[f] = String(i[f] || "").trim();
-    c.target_director ||= director; c.type = normType(i.type);
+    c.target_director ||= d.name; c.type = normType(i.type);
     c.inferred = ["source_movie", "target_movie"].filter(f => c[f] && Array.isArray(i.inferred) && i.inferred.includes(f));
     cands.push(c); check(c);
   }
-  drawCands();
+  drawCands(); drawList();
 }
 const FIELDS = [["source_director", "Influye", "dirs"], ["target_director", "Recibe", "dirs"], ["source_movie", "Película que influye", "movs"], ["target_movie", "Película donde se ve", "movs"]];
 function candHtml(c) {
@@ -272,8 +276,8 @@ ${c.e.map(x => `<p class="err">${esc(x)}</p>`).join("")}${c.w.map(x => `<p class
 <div class="acts">${c.add.map(n => `<button data-add="${esc(n)}">Sumar a ${esc(n)} a tus directores</button>`).join(" ")}<button class="main" id="c${c.n}-save" data-save ${c.e.length || c.busy ? "disabled" : ""}>${c.busy ? "Guardando…" : "Guardar influencia"}</button></div>`;
 }
 function drawCands() {
-  $("cands").hidden = !cands.length && !$("cMsg").textContent;
-  $("cL").innerHTML = cands.map(c => `<div class="cand" data-n="${c.n}">${candHtml(c)}</div>`).join("");
+  $("cands").hidden = !cands.some(mine) && !$("cMsg").textContent;
+  $("cL").innerHTML = cands.filter(mine).map(c => `<div class="cand" data-n="${c.n}">${candHtml(c)}</div>`).join("");
   tally();
 }
 function redrawCand(c) {
@@ -282,11 +286,11 @@ function redrawCand(c) {
   el.innerHTML = candHtml(c); if (id && el.querySelector("#" + CSS.escape(id))) $(id).focus();
   tally();
 }
-const findings = () => cur ? cands.filter(c => c.origin === "web" && !c.noted && c.points.length && low(c.target_director) === low(cur.name)) : [];
+const findings = () => cur ? cands.filter(c => mine(c) && c.origin === "web" && !c.noted && c.points.length && low(c.target_director) === low(cur.name)) : [];
 function tally() {
-  const n = cands.filter(c => !c.done).length, f = findings().length;
+  const n = cands.filter(c => mine(c) && !c.done).length, f = findings().length;
   $("cT").textContent = `Por revisar (${n})`;
-  $("drop").hidden = !cands.length;
+  $("drop").hidden = !cands.some(mine);
   $("toText").hidden = !f;
   $("toText").textContent = f === 1 ? "Guardar el hallazgo en el consolidado" : `Guardar los ${f} hallazgos en el consolidado`;
   // Una investigación cuesta: la lista sobrevive a una recarga.
@@ -317,7 +321,7 @@ $("cL").addEventListener("click", async e => {
   if (!c || !b) return;
   if ("save" in b.dataset) return saveCand(c);
   if ("undo" in b.dataset) return undoCand(c);
-  if ("rm" in b.dataset) { cands = cands.filter(x => x !== c); return drawCands() }
+  if ("rm" in b.dataset) { cands = cands.filter(x => x !== c); drawCands(); return drawList() }
   if (b.dataset.add) {
     b.disabled = true;
     const name = b.dataset.add;
@@ -328,15 +332,17 @@ $("cL").addEventListener("click", async e => {
     } catch (x) { b.disabled = false; $("cMsg").textContent = "No se agregó: " + why(x) + "."; $("cMsg").className = "msg err" }
   }
 });
-$("drop").onclick = () => { const old = cands; cands = []; $("cMsg").textContent = ""; drawCands(); toast("Lista descartada", () => { cands = old; drawCands() }) };
-$("manual").onclick = () => { addCands([{}], "manual", cur.name); $(`c${seq}-source_director`)?.focus() };
+$("drop").onclick = () => { const old = cands.filter(mine); cands = cands.filter(c => !mine(c)); $("cMsg").textContent = ""; drawCands(); drawList(); toast("Lista cerrada", () => { cands = [...old, ...cands].sort((a, b) => a.n - b.n); drawCands(); drawList() }) };
+$("manual").onclick = () => { addCands([{}], "manual", cur); $(`c${seq}-source_director`)?.focus() };
+// Se guarda el título como está en el catálogo, sin el año que a veces agrega Claude.
+const titleOf = (r, name) => r.state === "ok" ? r.list[0].title : name;
 async function saveCand(c) {
   check(c);
   // Lo recién escrito se revisa antes de guardar; si algo falta, la ficha lo dice.
   if (c.busy || c.done || c.e.length) return redrawCand(c);
   c.busy = true; c.msg = ""; redrawCand(c);
   try {
-    const row = [+byName.get(low(c.target_director)).id, lit(c.t.id), lit(c.target_movie), +byName.get(low(c.source_director)).id, lit(c.s.id), lit(c.source_movie), parseInt(normType(c.type)) || "null", lit([c.evidence, c.inferred.length && `[inferred: ${c.inferred.map(f => c[f]).join(", ")}]`].filter(Boolean).join("\n")), lit(c.url), lit(c.origin)];
+    const row = [+byName.get(low(c.target_director)).id, lit(c.t.id), lit(titleOf(c.t, c.target_movie)), +byName.get(low(c.source_director)).id, lit(c.s.id), lit(titleOf(c.s, c.source_movie)), parseInt(normType(c.type)) || "null", lit([c.evidence, c.inferred.length && `[inferred: ${c.inferred.map(f => c[f]).join(", ")}]`].filter(Boolean).join("\n")), lit(c.url), lit(c.origin)];
     const [n] = await q(`insert into relations (target_director_id, target_movie_id, target_movie, source_director_id, source_movie_id, source_movie, type_id, evidence, url, origin) values (${row}) on conflict do nothing returning id`);
     if (n) c.done = +n.id;
     await loadRels().catch(() => {});
@@ -388,9 +394,9 @@ function merge(text, l) {
     let at = -1, head;
     for (let k = 0; k < lines.length && at < 0; k++) {
       const m = isHead(lines[k]);
-      if (m && sameName(m[4], name)) { const t = addTypes(m[6], news); if (t !== null) { at = k; head = m[1] + (+m[2] + rows.length) + m[3] + m[4] + m[5] + t } }
+      if (m && name && sameName(m[4], name)) { const t = addTypes(m[6], news); if (t !== null) { at = k; head = m[1] + (+m[2] + rows.length) + m[3] + m[4] + m[5] + t } }
     }
-    if (at < 0) { fresh.push({n: rows.length, text: `${rows.length} ${name} — ${news.join("/") || "[TIPO PENDIENTE ⚑]"}\n${rows.map(r => "- " + r).join("\n")}`}); continue }
+    if (at < 0) { fresh.push({n: rows.length, text: `${rows.length} ${name || "[DIRECTOR PENDIENTE ⚑]"} — ${news.join("/") || "[TIPO PENDIENTE ⚑]"}\n${rows.map(r => "- " + r).join("\n")}`}); continue }
     const cr = lines[at].endsWith("\r") ? "\r" : "";
     let end = at + 1, last = at, mark = null, bullet = false;
     for (; end < lines.length && !isHead(lines[end]) && !STOP.test(lines[end]); end++) {
@@ -410,7 +416,7 @@ function merge(text, l) {
   return [lines.slice(0, end).join("\n").trimEnd(), add, lines.slice(end).join("\n")].filter(Boolean).join("\n\n");
 }
 async function append(d, l) {
-  const note = (t, c) => { $("cMsg").textContent = t; $("cMsg").className = "msg " + c };
+  const note = (t, c) => { if (cur === d) { $("cMsg").textContent = t; $("cMsg").className = "msg " + c; $("cands").hidden = false } else if (c === "err") say(`${d.name}: ${t}`, c) };
   const show = (now, fix) => {
     const old = cur === d ? saved : null;
     if (drafts[d.id] !== undefined) drafts[d.id] = fix(drafts[d.id]);
@@ -504,9 +510,9 @@ async function ask(web) {
     else {
       const urls = new Set((r.sources || []).map(s => norm(s.url)));
       if (web) for (const i of list) i.sure = pointsOf(i).every(p => urls.has(norm(p.url)));
-      const from = seq; $("cMsg").textContent = ""; addCands(list, web ? "web" : "claude", d.name);
-      say(`${list.length} ${list.length === 1 ? "propuesta" : "propuestas"} para ${d.name}. Guarda cada una con su botón.`, "ok");
-      $("cands").scrollIntoView({behavior: "smooth"});
+      const from = seq; if (cur === d) $("cMsg").textContent = ""; addCands(list, web ? "web" : "claude", d);
+      say(`${list.length} ${list.length === 1 ? "propuesta" : "propuestas"} para ${d.name}. ${cur === d ? "Guarda cada una con su botón." : "Elígelo en la lista para verlas."}`, "ok");
+      if (cur === d) $("cands").scrollIntoView({behavior: "smooth"});
       if (web) await append(d, cands.filter(c => c.n > from && c.points.length));
     }
   } catch (e) {
@@ -583,7 +589,7 @@ async function start(old) {
   if (old?.f) FILTERS.forEach((f, i) => $(f).value = old.f[i]);
   dirList(); draw();
   if (!old?.cands) try { old = {...old, ...JSON.parse(localStorage.getItem("cands") || "{}")} } catch {}
-  if (old?.cands?.length) { cands = old.cands.map(c => ({inferred: [], flag: "", points: pointsOf(c), ...c})); seq = old.seq; for (const c of cands) if (c.done && !rels.some(r => +r.id === c.done)) c.done = 0; cands.forEach(c => { c.busy = false; check(c) }); drawCands() }
+  if (old?.cands?.length) { cands = old.cands.map(c => ({inferred: [], flag: "", points: pointsOf(c), ...c})); seq = old.seq; for (const c of cands) c.owner ??= byName.get(low(c.target_director))?.id; for (const c of cands) if (c.done && !rels.some(r => +r.id === c.done)) c.done = 0; cands.forEach(c => { c.busy = false; check(c) }); drawCands(); drawList() }
   if (old?.cur && dirs.has(old.cur)) open(dirs.get(old.cur), false);
 }
 const hot = window.claude?.hot;
