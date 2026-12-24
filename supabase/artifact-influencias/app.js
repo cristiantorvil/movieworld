@@ -28,7 +28,7 @@ async function q(query) {
   return JSON.parse(m[2]);
 }
 const DIRS = `select d.id, d.name, coalesce(d.country, '') as country, coalesce(d.movement, '') as movement, s.max_relations::int as max,
-  coalesce(d.detail, '') <> '' as has, coalesce(y.years, '{}') as years
+  coalesce(d.detail, '') <> '' as has, d.detail_unavailable as nd, coalesce(y.years, '{}') as years
   from directors d join director_stats s on s.id = d.id
   left join (select md.director_id, array_agg(distinct m.year order by m.year) as years from movie_directors md
     join movies m on m.id = md.movie_id where m.year > 1800 group by 1) y on y.director_id = d.id
@@ -38,6 +38,8 @@ const RELS = `select r.id, t.name as target_director, coalesce(r.target_movie, '
   coalesce(y.name, '') as type, r.origin, coalesce(r.evidence, '') as evidence, coalesce(r.url, '') as url
   from relations r join directors t on t.id = r.target_director_id join directors s on s.id = r.source_director_id
   left join relation_types y on y.id = r.type_id`;
+// "n/a" en el consolidado: se buscó y no hay información (columna detail_unavailable).
+const isNa = v => /^\s*n\/?a\s*$/i.test(v);
 const toDir = d => { has[d.id] = d.has; return {...d, id: String(d.id)} };
 async function loadRels() { rels = (await q(RELS)).map(r => ({...r, id: String(r.id)})); indexRels() }
 async function loadDirs() { has = {}; base = (await q(DIRS)).map(toDir); index() }
@@ -93,7 +95,7 @@ function drawList() {
   $("count").textContent = f.length.toLocaleString("es-CL") + (f.length === 1 ? " director" : " directores");
   $("list").innerHTML = f.slice(0, limit).map(d => {
     const y = d.years, span = y.length ? y[0] === y.at(-1) ? y[0] : y[0] + "–" + y.at(-1) : "sin año";
-    return `<button class="row" data-id="${esc(d.id)}" aria-current="${cur?.id === d.id}"><strong>${esc(d.name)}</strong><span class="mut">${esc([span, d.country, has[d.id] ? "con consolidado" : ""].filter(Boolean).join(" · "))}</span><span class="r">${got(d).length} recibidas<br><span class="mut">${Math.max(0, room(d))} libres</span></span></button>`;
+    return `<button class="row" data-id="${esc(d.id)}" aria-current="${cur?.id === d.id}"><strong>${esc(d.name)}</strong><span class="mut">${esc([span, d.country, has[d.id] ? "con consolidado" : d.nd ? "sin información" : ""].filter(Boolean).join(" · "))}</span><span class="r">${got(d).length} recibidas<br><span class="mut">${Math.max(0, room(d))} libres</span></span></button>`;
   }).join("") + (f.length > limit ? `<button id="more" style="margin:10px 0">Ver más (${f.length - limit})</button>` : "") + (f.length ? "" : `<p class="mut" style="padding:16px 8px">Ningún director calza con estos filtros.</p>`);
 }
 function draw() {
@@ -143,9 +145,9 @@ async function open(d, scroll = true) {
   if (!ctl) say("Leyendo el consolidado…");
   if (scroll) $("detail").scrollIntoView({behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth"});
   try {
-    const [row] = await q(`select coalesce(detail, '') as detail from directors where id = ${+d.id}`);
+    const [row] = await q(`select coalesce(detail, '') as detail, detail_unavailable as nd from directors where id = ${+d.id}`);
     if (cur !== d) return;
-    saved = String(row?.detail ?? "");
+    saved = String(row?.detail || (row?.nd ? "n/a" : ""));
     $("text").disabled = false;
     $("text").value = drafts[d.id] ?? saved;
     if (!ctl) say(d.id in drafts ? "Recuperé un borrador que no habías guardado." : "", "warn");
@@ -162,10 +164,10 @@ async function saveText() {
   $("save").disabled = $("toText").disabled = true;
   let ok = false;
   try {
-    const na = /^\s*n\/?a\s*$/i.test(v);
+    const na = isNa(v);
     const r = await q(`update directors set detail = ${na || !v.trim() ? "null" : lit(v)}, detail_unavailable = ${na} where id = ${+d.id} returning id`);
     if (!r.length) throw {code: "sql"};
-    has[d.id] = !na && !!v.trim(); ok = true;
+    has[d.id] = !na && !!v.trim(); d.nd = na; ok = true;
     if ($("text").value === v && cur === d) { saved = v; keepDraft(); say("Consolidado guardado.", "ok") }
     else if (drafts[d.id] === v) { delete drafts[d.id]; try { localStorage.setItem("drafts", JSON.stringify(drafts)) } catch {} }
   } catch (e) { say("No se guardó: " + why(e) + ".", "err") }
@@ -173,7 +175,7 @@ async function saveText() {
   return ok;
 }
 // Con el cuadro vacío y hallazgos a la vista, guardar significa guardar los hallazgos.
-$("save").onclick = () => !$("text").value.trim() && findings().length ? saveFindings() : saveText();
+$("save").onclick = () => (!$("text").value.trim() || isNa($("text").value)) && findings().length ? saveFindings() : saveText();
 async function remove(id) {
   const r = rels.find(r => r.id === id);
   if (!r) return;
@@ -360,7 +362,7 @@ async function saveFindings() {
     const has = new Set(x.map(c => c.type.replace(/^\d+-/, "")));
     return {n: rows.length, text: `${rows.length} ${name} — ${HIERARCHY.filter(h => has.has(h)).join("/") || "[TIPO PENDIENTE ⚑]"}\n${rows.join("\n")}`};
   }).sort((a, b) => b.n - a.n).map(b => b.text).join("\n\n");
-  const base = /^\s*n\/?a\s*$/i.test(before) ? "" : before.trimEnd();
+  const base = isNa(before) ? "" : before.trimEnd();
   const full = (base + "\n\n" + t).trim();
   $("text").value = full; keepDraft();
   const note = $("cMsg"); note.textContent = "Guardando el consolidado…"; note.className = "msg";
@@ -416,7 +418,7 @@ function parseList(text) {
 }
 const SAMPLE_ERR = {rate_limited: "Llegaste al límite de uso por ahora. Espera un rato y prueba de nuevo.", refused: "Claude no quiso responder esto.", session_expired: "Tu sesión venció. Vuelve a entrar a Claude.", prompt_too_large: "El consolidado es demasiado largo para una sola consulta."};
 async function ask(web) {
-  const d = cur, text = $("text").value.trim();
+  const d = cur, text = isNa($("text").value) ? "" : $("text").value.trim();
   if (!web && !text) return say("El consolidado está vacío. Escríbelo o investiga en la web primero.", "warn");
   ctl = new AbortController(); busy(true);
   const t0 = Date.now(), verb = web ? "Claude está investigando a " : "Claude está leyendo el consolidado de ";
@@ -426,7 +428,10 @@ async function ask(web) {
     const r = await sample(web ? researchPrompt(d, text) : extractPrompt(d, text), {signal: ctl.signal, cache: false, ...web ? {webSearch: true} : {}});
     const list = parseList(r.text);
     if (!list) say(r.truncated ? "La respuesta quedó cortada. Prueba con un consolidado más corto." : "La respuesta no vino en el formato esperado. Prueba de nuevo.", "err");
-    else if (!list.length) say(`Sin influencias nuevas con respaldo para ${d.name}.`);
+    else if (!list.length) {
+      if (web && !text && !got(d).length) await markNa(d);
+      else say(`Sin influencias nuevas con respaldo para ${d.name}.`);
+    }
     else {
       const urls = new Set((r.sources || []).map(s => norm(s.url)));
       if (web) for (const i of list) i.sure = pointsOf(i).every(p => urls.has(norm(p.url)));
@@ -440,6 +445,18 @@ async function ask(web) {
     else say(SAMPLE_ERR[e?.code] || "Claude no pudo responder. Prueba de nuevo.", "err");
   }
   clearInterval(timer); ctl = null; busy(false);
+}
+// Solo si el consolidado sigue vacío en la base y en pantalla: nunca reemplaza un texto.
+async function markNa(d) {
+  if (drafts[d.id]?.trim() && !isNa(drafts[d.id])) return say(`Sin influencias con respaldo para ${d.name}. No toqué tu borrador.`);
+  try {
+    const r = await q(`update directors set detail = null, detail_unavailable = true where id = ${+d.id} and coalesce(detail, '') = '' returning id`);
+    if (!r.length) return say(`Sin influencias con respaldo para ${d.name}. Ya tenía consolidado, así que no lo toqué.`);
+    d.nd = true; has[d.id] = false;
+    if (cur === d) { saved = "n/a"; if (!$("text").value.trim()) $("text").value = "n/a"; keepDraft() }
+    drawList();
+    say(`Claude no encontró influencias con respaldo para ${d.name}. Guardé "n/a" (sin información) en su consolidado.`, "ok");
+  } catch (e) { say(`Sin influencias con respaldo para ${d.name}, pero no pude marcarlo sin información: ${why(e)}.`, "err") }
 }
 const norm = u => String(u || "").replace(/^https?:\/\/(www\.)?/, "").replace(/[?#].*$/, "").replace(/\/$/, "").toLowerCase();
 function busy(b) { $("extract").disabled = $("research").disabled = b || !sample; $("stop").hidden = !b }
