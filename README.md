@@ -34,6 +34,14 @@ El artifact de Influencias en Claude (código en `supabase/artifact-influencias/
 
 La Google Sheet "elo" y `elo/apps-script/` quedan como respaldo de antes del 24-12-2026: ya no se usan.
 
+### Respaldo
+
+`respaldo.guardar()` corre sola los domingos (pg_cron): copia películas, directores, influencias y tipos en `respaldo.copias` (quedan 8 semanas) y las fotos nuevas del ranking en `respaldo.historial`. Para recuperar una tabla: `select r.* from respaldo.copias c, jsonb_populate_recordset(null::public.movies, c.datos) r where c.tabla = 'movies' and c.dia = '2026-12-24'`. Está en la misma base, así que no cubre perder el proyecto completo.
+
+## App instalable y sin conexión
+
+`manifest.webmanifest` hace instalable la web. `sw.js` (portada) y `elo/sw.js` (Cine Elo y edición) usan `offline.js`: con internet siempre cargan lo publicado y sin internet muestran la última copia. Los duelos hechos sin conexión quedan en la cola y se guardan al volver. Buscar en TMDB, los afiches y el grafo necesitan internet. Si se agrega una página, sumarla a `OFFLINE.pages`.
+
 ## Cómo agregar una película nueva
 
 Dos formas, ambas guardan en la misma base:
