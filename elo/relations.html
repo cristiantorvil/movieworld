@@ -156,7 +156,6 @@
   .ex-item:hover, .ex-item:focus-visible, .ex-item.on { border-color: var(--gold); outline: none; }
   .ex-item .txt { flex: 1; min-width: 0; line-height: 1.4; }
   .ex-item .m { color: var(--muted); font-size: 12px; }
-  .evidence { font-size: 12px; color: var(--muted); margin-top: 8px; line-height: 1.45; border-left: 2px solid var(--card-border); padding-left: 8px; }
   .sticky-save {
     position: sticky; bottom: 12px; display: flex; gap: 8px; align-items: center;
     background: rgba(16,17,22,0.92); border: 1px solid var(--card-border); border-radius: 12px;
@@ -270,13 +269,11 @@
         <textarea id="detail" rows="9" placeholder="Lo que vas armando con Claude: citas, fuentes, películas…"></textarea>
         <div class="row" style="margin-top:8px;">
           <button class="btn" id="saveDetailBtn">Guardar consolidado</button>
-          <button class="btn gold" id="askClaudeBtn">✨ Extraer con Claude</button>
           <button class="btn ghost" id="copyPromptBtn">📋 Copiar prompt para Claude</button>
         </div>
         <p class="status" id="detailStatus"></p>
         <p class="hint">
-          "Extraer con Claude" lee el consolidado y te deja las influencias más abajo para revisarlas; no guarda nada
-          solo. Usa la API de Claude, que se paga por uso. "Copiar prompt" es la vía manual: arma un mensaje con el consolidado, los tipos y lo que ya está cargado, y le pide a Claude
+          "Copiar prompt" arma un mensaje con el consolidado, los tipos y lo que ya está cargado, y le pide a Claude
           que devuelva las influencias en el formato de abajo. Lo pegas en el chat y la respuesta la pegas acá.
         </p>
       </div>
@@ -690,36 +687,6 @@ import {
     ].join("\n");
   }
 
-  $("askClaudeBtn").onclick = function () {
-    if (!current) return;
-    var name = current.director, detail = $("detail").value.trim();
-    if (!detail) {
-      setStatus($("detailStatus"), "El consolidado está vacío: Claude necesita ese texto para extraer influencias.", "err");
-      return;
-    }
-    var btn = $("askClaudeBtn");
-    btn.disabled = true;
-    setStatus($("detailStatus"), "Claude está leyendo el consolidado de " + name + "… puede tardar cerca de un minuto.");
-    // Sin reintentos: cada pedido se cobra.
-    postJson({ type: "claudeRelations", director: name, detail: detail }, false, 180000, 0).then(function (d) {
-      btn.disabled = false;
-      if (!d.ok || !Array.isArray(d.items)) {
-        setStatus($("detailStatus"), "Error: " + (d.error || "el backend publicado todavía no tiene esta función"), "err");
-        return;
-      }
-      if (!d.items.length) {
-        setStatus($("detailStatus"), "Claude no encontró influencias nuevas con respaldo para " + name + ".");
-        return;
-      }
-      setStatus($("detailStatus"), d.items.length + " propuestas para " + name + " ✓ — revísalas abajo antes de guardar.", "ok");
-      addCands(d.items);
-      $("candWrap").scrollIntoView({ behavior: "smooth" });
-    }).catch(function () {
-      btn.disabled = false;
-      setStatus($("detailStatus"), "No llegó la respuesta de Claude. Prueba de nuevo o usa \"Copiar prompt\".", "err");
-    });
-  };
-
   $("copyPromptBtn").onclick = function () {
     if (!current) return;
     var text = buildPrompt();
@@ -785,18 +752,8 @@ import {
     return out;
   }
 
-  function addCands(items) {
-    cands = cands.filter(function (c) { return !c.saved; }).concat(items.map(newCand));
-    renderCands();
-    return runCheck();
-  }
-
   function newCand(item) {
-    item = Object.assign({}, item);
-    var evidence = item.evidence || ""; // solo para mostrar: no va a la Sheet
-    delete item.evidence;
     return {
-      evidence: evidence,
       item: Object.assign({ target_director: "", target_movie: "", source_director: "", source_movie: "", type: "" }, item),
       check: null,
       checked: false,
@@ -810,7 +767,9 @@ import {
       alert("No encontré líneas con el formato target_director | target_movie | source_director | source_movie | tipo.");
       return;
     }
-    addCands(items);
+    cands = cands.filter(function (c) { return !c.saved; }).concat(items.map(newCand));
+    renderCands();
+    runCheck();
   };
 
   $("addManualBtn").onclick = function () {
@@ -864,7 +823,6 @@ import {
           '<div><label>Película donde se ve</label><input type="text" list="movieList" data-f="target_movie" data-dir="target_director" value="' + esc(c.item.target_movie) + '" /><div class="pick" data-pick="target"></div></div>' +
           '<div style="grid-column:1/-1;"><label>Tipo</label><select data-f="type">' + typeOpts + "</select></div>" +
         "</div>" +
-        (c.evidence ? '<div class="evidence">' + esc(c.evidence) + "</div>" : "") +
         '<div class="msgs"></div>';
 
       if (c.saved) {

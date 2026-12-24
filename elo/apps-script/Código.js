@@ -107,10 +107,6 @@ function doPost(e) {
       return handleCheckRelations(data.items || []);
     }
 
-    if (data && data.type === 'claudeRelations') {
-      return handleClaudeRelations(data.director || '', data.detail || '');
-    }
-
     if (data && data.type === 'addRelations') {
       return handleAddRelations(data.items || []);
     }
