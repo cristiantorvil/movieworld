@@ -64,8 +64,8 @@ summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weig
 .cand .g{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
 .cand .g>:last-child{grid-column:1/-1}
 .cand .h{display:flex;gap:10px;align-items:center;justify-content:space-between}
-.cand .h label{display:flex;gap:10px;align-items:center;color:var(--ink);font-size:16px;min-height:44px}
-.cand input[type=checkbox]{width:22px;height:22px;margin:0;accent-color:var(--gold);flex:none}
+.cand .g+.err,.cand .g+.warn{margin-top:8px}
+.cand .main{flex:1}
 .quote{white-space:pre-line;font-size:15px;margin-top:8px;overflow-wrap:anywhere}
 a{color:var(--gold)}
 #toast{position:fixed;inset:auto 16px 16px;margin:auto;max-width:460px;background:var(--ink);color:#14151a;border-radius:10px;padding:8px 8px 8px 16px;display:flex;justify-content:space-between;align-items:center;gap:12px;z-index:5}
@@ -103,9 +103,9 @@ a{color:var(--gold)}
         <p class="msg" id="msg" aria-live="polite"></p>
         <p class="mut">Claude usa los límites de tu plan. Investigar gasta más que extraer.</p></div>
     </div>
-    <div class="panel" id="cands" hidden><div class="bar"><h3 id="cT" style="margin:0"></h3><button id="drop">Descartar todas</button></div>
-      <div id="cL"></div>
-      <div class="acts"><button class="main" id="saveC"></button><button id="toText" hidden>Sumar hallazgos al consolidado</button></div><p class="msg" id="cMsg" aria-live="polite"></p></div>
+    <div class="panel" id="cands" hidden><div class="bar"><h3 id="cT" style="margin:0"></h3><button id="drop">Cerrar lista</button></div>
+      <button id="toText" hidden style="width:100%"></button><p class="msg" id="cMsg" aria-live="polite"></p>
+      <div id="cL"></div></div>
   </section>
 </main>
 <div id="toast" role="status" hidden><span></span><button>Deshacer</button></div>

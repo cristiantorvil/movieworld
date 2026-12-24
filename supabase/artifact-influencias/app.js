@@ -149,25 +149,31 @@ async function open(d, scroll = true) {
     $("text").disabled = false;
     $("text").value = drafts[d.id] ?? saved;
     if (!ctl) say(d.id in drafts ? "Recuperé un borrador que no habías guardado." : "", "warn");
+    tally();
   } catch (e) {
     if (cur === d) say("No pude leer el consolidado. Vuelve a elegir al director para reintentar.", "err");
   }
 }
 const why = e => e?.code === "sql" ? "la base no aceptó el cambio" : e?.code === "not_granted" ? "falta el permiso para usar Supabase" : "no hay conexión con la base";
-$("save").onclick = async () => {
+async function saveText() {
   const d = cur, v = $("text").value;
-  if ($("text").disabled) return;
-  if (v.length > 100000) return say("El consolidado supera los 100.000 caracteres. Acórtalo antes de guardar.", "err");
-  $("save").disabled = true;
+  if ($("text").disabled) return false;
+  if (v.length > 100000) { say("El consolidado supera los 100.000 caracteres. Acórtalo antes de guardar.", "err"); return false }
+  $("save").disabled = $("toText").disabled = true;
+  let ok = false;
   try {
     const na = /^\s*n\/?a\s*$/i.test(v);
     const r = await q(`update directors set detail = ${na || !v.trim() ? "null" : lit(v)}, detail_unavailable = ${na} where id = ${+d.id} returning id`);
     if (!r.length) throw {code: "sql"};
-    has[d.id] = !na && !!v.trim();
-    if (cur === d) { saved = v; keepDraft(); say("Consolidado guardado.", "ok") }
+    has[d.id] = !na && !!v.trim(); ok = true;
+    if ($("text").value === v && cur === d) { saved = v; keepDraft(); say("Consolidado guardado.", "ok") }
+    else if (drafts[d.id] === v) { delete drafts[d.id]; try { localStorage.setItem("drafts", JSON.stringify(drafts)) } catch {} }
   } catch (e) { say("No se guardó: " + why(e) + ".", "err") }
-  $("save").disabled = false;
-};
+  $("save").disabled = $("toText").disabled = false;
+  return ok;
+}
+// Con el cuadro vacío y hallazgos a la vista, guardar significa guardar los hallazgos.
+$("save").onclick = () => !$("text").value.trim() && findings().length ? saveFindings() : saveText();
 async function remove(id) {
   const r = rels.find(r => r.id === id);
   if (!r) return;
@@ -212,6 +218,7 @@ function resolve(name, dir, id) {
 }
 const key = (r, t, s) => [low(r.target_director), t ? "id" + t : low(r.target_movie), low(r.source_director), s ? "id" + s : low(r.source_movie)].join("|");
 function check(c) {
+  if (c.done) return;
   const e = [], w = [], T = byName.get(low(c.target_director)), S = byName.get(low(c.source_director));
   if (!c.target_director.trim()) e.push("Falta quién recibe la influencia.");
   if (!c.source_director.trim()) e.push("Falta quién influye.");
@@ -245,19 +252,22 @@ function addCands(items, origin, director) {
     for (const f of ["target_director", "target_movie", "source_director", "source_movie"]) c[f] = String(i[f] || "").trim();
     c.target_director ||= director; c.type = normType(i.type);
     c.inferred = ["source_movie", "target_movie"].filter(f => c[f] && Array.isArray(i.inferred) && i.inferred.includes(f));
-    cands.push(c); check(c); c.on = !c.e.length && !c.w.length;
+    cands.push(c); check(c);
   }
   drawCands();
 }
 const FIELDS = [["source_director", "Influye", "dirs"], ["target_director", "Recibe", "dirs"], ["source_movie", "Película que influye", "movs"], ["target_movie", "Película donde se ve", "movs"]];
 function candHtml(c) {
   const pick = (r, f) => r.state === "many" ? `<label>¿Cuál "${esc(c[f])}"?<select data-pick="${f}"><option value="">Elegir</option>${r.list.map(m => `<option value="${esc(m.id)}">${esc(`${m.title} (${m.year}), ${m.director}`)}</option>`).join("")}</select></label>` : "";
-  return `<div class="h"><label><input type="checkbox" data-on ${c.on ? "checked" : ""} ${c.e.length ? "disabled" : ""}>${esc(c.source_director || "¿Quién?")} → ${esc(c.target_director || "¿A quién?")}</label><button data-rm>Quitar</button></div>
-${c.evidence ? `<p class="quote">${esc(c.evidence)}</p>` : ""}${link(c.url)}
+  const who = `${esc(c.source_director || "¿Quién?")} → ${esc(c.target_director || "¿A quién?")}`;
+  const quote = `${c.evidence ? `<p class="quote">${esc(c.evidence)}</p>` : ""}${link(c.url)}`;
+  if (c.done) return `<div class="h"><strong>${who}</strong><button data-undo ${c.busy ? "disabled" : ""}>Deshacer</button></div><p>${esc(c.source_movie || "sin película")} → ${esc(c.target_movie || "sin película")}</p><p class="type">${esc(c.type)}</p>${quote}<p class="ok">Influencia guardada.</p>${c.msg ? `<p class="err">${esc(c.msg)}</p>` : ""}`;
+  return `<div class="h"><strong>${who}</strong><button data-rm>Quitar</button></div>
+${quote}
 <div class="g">${FIELDS.map(([f, l, d]) => `<label>${l}<input id="c${c.n}-${f}" data-f="${f}" list="${d}" value="${esc(c[f])}" autocomplete="off"></label>`).join("")}<label>Tipo<select id="c${c.n}-type" data-f="type"><option value="">Elegir tipo</option>${types.map(t => `<option ${t.type === c.type ? "selected" : ""}>${esc(t.type)}</option>`).join("")}</select></label></div>
 ${pick(c.s, "source_movie")}${pick(c.t, "target_movie")}
-${c.e.map(x => `<p class="err">${esc(x)}</p>`).join("")}${c.w.map(x => `<p class="warn">${esc(x)}</p>`).join("")}${!c.e.length && !c.w.length ? `<p class="ok">Lista para guardar.</p>` : ""}
-${c.add.map(n => `<button data-add="${esc(n)}" style="margin-top:6px">Sumar a ${esc(n)} a tus directores</button>`).join(" ")}`;
+${c.e.map(x => `<p class="err">${esc(x)}</p>`).join("")}${c.w.map(x => `<p class="warn">${esc(x)}</p>`).join("")}${c.msg ? `<p class="err">${esc(c.msg)}</p>` : ""}
+<div class="acts">${c.add.map(n => `<button data-add="${esc(n)}">Sumar a ${esc(n)} a tus directores</button>`).join(" ")}<button class="main" id="c${c.n}-save" data-save ${c.e.length || c.busy ? "disabled" : ""}>${c.busy ? "Guardando…" : "Guardar influencia"}</button></div>`;
 }
 function drawCands() {
   $("cands").hidden = !cands.length && !$("cMsg").textContent;
@@ -266,22 +276,24 @@ function drawCands() {
 }
 function redrawCand(c) {
   const el = $("cL").querySelector(`[data-n="${c.n}"]`), id = document.activeElement?.id;
-  check(c); if (c.e.length) c.on = false;
+  check(c);
   el.innerHTML = candHtml(c); if (id && el.querySelector("#" + CSS.escape(id))) $(id).focus();
   tally();
 }
+const findings = () => cur ? cands.filter(c => c.origin === "web" && !c.noted && c.points.length && low(c.target_director) === low(cur.name)) : [];
 function tally() {
-  const n = cands.filter(c => c.on).length;
-  $("cT").textContent = `Por revisar (${cands.length})`;
-  $("saveC").textContent = n ? `Guardar ${n}` : "Guardar marcadas"; $("saveC").disabled = !n;
-  $("drop").hidden = !cands.length; $("saveC").hidden = !cands.length;
-  $("toText").hidden = !cands.some(c => c.origin === "web" && cur && low(c.target_director) === low(cur.name));
+  const n = cands.filter(c => !c.done).length, f = findings().length;
+  $("cT").textContent = `Por revisar (${n})`;
+  $("drop").hidden = !cands.length;
+  $("toText").hidden = !f;
+  $("toText").textContent = f === 1 ? "Guardar el hallazgo en el consolidado" : `Guardar los ${f} hallazgos en el consolidado`;
+  // Una investigación cuesta: la lista sobrevive a una recarga.
+  try { localStorage.setItem("cands", JSON.stringify({seq, cands: cands.map(({t, s, e, w, add, busy, msg, ...c}) => c)})) } catch {}
 }
 const candOf = el => cands.find(c => c.n === +el.closest(".cand")?.dataset.n);
 $("cL").addEventListener("change", e => {
   const c = candOf(e.target), t = e.target;
   if (!c) return;
-  if ("on" in t.dataset) { c.on = t.checked; return tally() }
   if (t.dataset.pick) c[t.dataset.pick + "_id"] = t.value;
   else {
     c[t.dataset.f] = t.value; c.inferred = c.inferred.filter(f => f !== t.dataset.f);
@@ -301,6 +313,8 @@ const titled = m => (titles.get(low(m.title)) || []).length > 1 && m.year ? `${m
 $("cL").addEventListener("click", async e => {
   const c = candOf(e.target), b = e.target.closest("button");
   if (!c || !b) return;
+  if ("save" in b.dataset) return saveCand(c);
+  if ("undo" in b.dataset) return undoCand(c);
   if ("rm" in b.dataset) { cands = cands.filter(x => x !== c); return drawCands() }
   if (b.dataset.add) {
     b.disabled = true;
@@ -313,24 +327,32 @@ $("cL").addEventListener("click", async e => {
   }
 });
 $("drop").onclick = () => { const old = cands; cands = []; $("cMsg").textContent = ""; drawCands(); toast("Lista descartada", () => { cands = old; drawCands() }) };
-$("manual").onclick = () => { addCands([{}], "manual", cur.name); $("cands").scrollIntoView({block: "end"}); $(`c${seq}-source_director`)?.focus() };
-$("saveC").onclick = async () => {
-  cands.forEach(check);
-  const sel = cands.filter(c => c.on && !c.e.length);
-  $("saveC").disabled = true;
+$("manual").onclick = () => { addCands([{}], "manual", cur.name); $(`c${seq}-source_director`)?.focus() };
+async function saveCand(c) {
+  check(c);
+  // Lo recién escrito se revisa antes de guardar; si algo falta, la ficha lo dice.
+  if (c.busy || c.done || c.e.length) return redrawCand(c);
+  c.busy = true; c.msg = ""; redrawCand(c);
   try {
-    const rows = sel.map(c => `(${[+byName.get(low(c.target_director)).id, lit(c.t.id), lit(c.target_movie), +byName.get(low(c.source_director)).id, lit(c.s.id), lit(c.source_movie), parseInt(normType(c.type)) || "null", lit([c.evidence, c.inferred.length && `[inferred: ${c.inferred.map(f => c[f]).join(", ")}]`].filter(Boolean).join("\n")), lit(c.url), lit(c.origin)]})`);
-    const n = (await q(`insert into relations (target_director_id, target_movie_id, target_movie, source_director_id, source_movie_id, source_movie, type_id, evidence, url, origin) values ${rows} on conflict do nothing returning id`)).length;
-    cands = cands.filter(c => !sel.includes(c));
-    const rep = sel.length - n;
-    $("cMsg").textContent = (n === 1 ? "Influencia guardada." : `${n} influencias guardadas.`) + (rep ? ` ${rep} ya ${rep === 1 ? "estaba" : "estaban"}.` : ""); $("cMsg").className = "msg ok";
-    await loadRels(); draw();
-  } catch (e) { $("cMsg").textContent = `No pude confirmar el guardado: ${why(e)}. Si reintentas, no se duplican.`; $("cMsg").className = "msg err" }
-  drawCands();
-};
-$("toText").onclick = () => {
+    const row = [+byName.get(low(c.target_director)).id, lit(c.t.id), lit(c.target_movie), +byName.get(low(c.source_director)).id, lit(c.s.id), lit(c.source_movie), parseInt(normType(c.type)) || "null", lit([c.evidence, c.inferred.length && `[inferred: ${c.inferred.map(f => c[f]).join(", ")}]`].filter(Boolean).join("\n")), lit(c.url), lit(c.origin)];
+    const [n] = await q(`insert into relations (target_director_id, target_movie_id, target_movie, source_director_id, source_movie_id, source_movie, type_id, evidence, url, origin) values (${row}) on conflict do nothing returning id`);
+    if (n) c.done = +n.id;
+    await loadRels().catch(() => {});
+    if (!n) c.msg = "Esa influencia ya estaba cargada.";
+  } catch (e) { c.msg = `No pude confirmar el guardado: ${why(e)}. Si reintentas, no se duplica.` }
+  c.busy = false; draw(); cands.includes(c) && drawCands();
+}
+async function undoCand(c) {
+  if (c.busy) return;
+  c.busy = true; c.msg = ""; redrawCand(c);
+  try { await q(`delete from relations where id = ${+c.done} returning id`); c.done = 0; await loadRels().catch(() => {}) }
+  catch (e) { c.msg = `No se deshizo: ${why(e)}.` }
+  c.busy = false; cands.filter(o => !o.done).forEach(check); draw(); cands.includes(c) && drawCands();
+}
+async function saveFindings() {
   if ($("text").disabled) return;
-  const l = cands.filter(c => c.origin === "web" && low(c.target_director) === low(cur.name));
+  const l = findings(), d = cur, before = $("text").value;
+  if (!l.length) return;
   const by = new Map(); for (const c of l) by.set(c.source_director, [...by.get(c.source_director) || [], c]);
   // Formato de los consolidados: "N Director — Tipo(s)", y un punto por línea. Lo propuesto por Claude no se anota como declarado.
   const t = [...by].map(([name, x]) => {
@@ -338,9 +360,20 @@ $("toText").onclick = () => {
     const has = new Set(x.map(c => c.type.replace(/^\d+-/, "")));
     return {n: rows.length, text: `${rows.length} ${name} — ${HIERARCHY.filter(h => has.has(h)).join("/") || "[TIPO PENDIENTE ⚑]"}\n${rows.join("\n")}`};
   }).sort((a, b) => b.n - a.n).map(b => b.text).join("\n\n");
-  $("text").value = ($("text").value.trimEnd() + "\n\n" + t).trim(); keepDraft();
-  say("Hallazgos agregados al final del texto. Falta guardar el consolidado.", "warn"); $("text").scrollIntoView({block: "center"});
-};
+  const base = /^\s*n\/?a\s*$/i.test(before) ? "" : before.trimEnd();
+  const full = (base + "\n\n" + t).trim();
+  $("text").value = full; keepDraft();
+  const note = $("cMsg"); note.textContent = "Guardando el consolidado…"; note.className = "msg";
+  if (await saveText()) {
+    l.forEach(c => c.noted = true);
+    note.textContent = `Consolidado de ${d.name} guardado con ${l.length === 1 ? "el hallazgo" : `los ${l.length} hallazgos`}.`; note.className = "msg ok";
+  } else {
+    if (cur === d && $("text").value === full) { $("text").value = before; keepDraft() }
+    note.textContent = "No se guardó el consolidado. Los hallazgos siguen aquí: vuelve a intentarlo."; note.className = "msg err";
+  }
+  tally(); draw();
+}
+$("toText").onclick = saveFindings;
 
 // ── Claude ──
 // Los criterios están en la base (tablas relation_types y guides), los mismos que usa la web.
@@ -398,7 +431,7 @@ async function ask(web) {
       const urls = new Set((r.sources || []).map(s => norm(s.url)));
       if (web) for (const i of list) i.sure = pointsOf(i).every(p => urls.has(norm(p.url)));
       $("cMsg").textContent = ""; addCands(list, web ? "web" : "claude", d.name);
-      say(`${list.length} ${list.length === 1 ? "propuesta" : "propuestas"} para ${d.name}. Revísalas abajo.`, "ok");
+      say(`${list.length} ${list.length === 1 ? "propuesta" : "propuestas"} para ${d.name}. Guarda cada una con su botón.`, "ok");
       $("cands").scrollIntoView({behavior: "smooth"});
     }
   } catch (e) {
@@ -462,7 +495,8 @@ async function start(old) {
   [...new Set([...dirs.values()].flatMap(countries))].sort().forEach(c => $("fCountry").add(new Option(c, c)));
   if (old?.f) FILTERS.forEach((f, i) => $(f).value = old.f[i]);
   dirList(); draw();
-  if (old?.cands?.length) { cands = old.cands.map(c => ({inferred: [], flag: "", points: pointsOf(c), ...c})); seq = old.seq; cands.forEach(check); drawCands() }
+  if (!old?.cands) try { old = {...old, ...JSON.parse(localStorage.getItem("cands") || "{}")} } catch {}
+  if (old?.cands?.length) { cands = old.cands.map(c => ({inferred: [], flag: "", points: pointsOf(c), ...c})); seq = old.seq; for (const c of cands) if (c.done && !rels.some(r => +r.id === c.done)) c.done = 0; cands.forEach(c => { c.busy = false; check(c) }); drawCands() }
   if (old?.cur && dirs.has(old.cur)) open(dirs.get(old.cur), false);
 }
 const hot = window.claude?.hot;
