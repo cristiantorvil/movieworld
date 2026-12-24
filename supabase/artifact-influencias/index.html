@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Influencias</title>
+<meta name="claude:search" content="Base de influencias entre directores de cine. Se filtran directores por década, año, país o movimiento, se lee y edita el consolidado de cada uno y Claude propone relaciones de influencia para revisar y guardar. Página oscura con barras doradas por década. También: mapa de influencias, catálogo de directores.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#101116;--card:#181a21;--line:#2f333f;--ink:#edeae3;--mut:#a3a6b1;--gold:#f2c14e;--dim:#4a4d59;--ok:#69c97c;--warn:#ffb454;--err:#ff7b72}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip}
+header,main{max-width:1240px;margin:auto;padding:20px 16px}
+header{padding-bottom:0}
+h1{font-size:clamp(34px,6vw,52px);font-stretch:75%;font-weight:800;line-height:1.05;margin:0}
+h2{font-size:28px;font-stretch:80%;line-height:1.1;margin:0}
+h3{font-size:17px;margin:0 0 10px}
+p{margin:0}
+.mut{color:var(--mut);font-size:14px}
+.top{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:end}
+button,input,select,textarea{font:inherit;color:inherit;border-radius:8px;border:1px solid var(--line);background:var(--bg)}
+input,select{width:100%;height:44px;padding:0 10px}
+textarea{width:100%;padding:12px;line-height:1.5;resize:vertical;min-height:260px;font-size:16px}
+button{min-height:44px;padding:0 14px;cursor:pointer;background:none;font-weight:600}
+button:hover:not(:disabled){border-color:var(--gold)}
+button:disabled{opacity:.5;cursor:default}
+button.main{background:var(--gold);border-color:var(--gold);color:#14151a}
+:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+label{display:block;font-size:14px;color:var(--mut)}
+label>input,label>select{color:var(--ink);margin-top:3px}
+/* décadas */
+#bars{display:flex;align-items:end;gap:clamp(3px,1vw,10px);height:240px;margin:18px 0 6px}
+#bars button{flex:1;height:100%;min-height:0;padding:0;border:0;border-radius:0;display:flex;flex-direction:column;justify-content:end;font-weight:400;font-size:13px;text-align:center}
+#bars .n{color:var(--mut)}
+#bars .b{background:var(--dim);display:flex;align-items:end;border-radius:3px 3px 0 0;overflow:hidden}
+#bars .b i{display:block;width:100%;background:var(--gold)}
+#bars .d{padding-top:4px;border-top:1px solid var(--line)}
+#bars button:hover .b{background:#656977}
+#bars button[aria-pressed=true] .d{color:#14151a;background:var(--gold);font-weight:700}
+#bars.sel button[aria-pressed=false] .b{opacity:.4}
+.key b{color:var(--gold)}
+.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:16px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+main{display:grid;grid-template-columns:minmax(0,370px) minmax(0,1fr);gap:24px;align-items:start}
+.bar{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px;flex-wrap:wrap}
+#list{max-height:calc(100vh - 90px);overflow-y:auto;border-top:1px solid var(--line)}
+#side{position:sticky;top:12px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:10px 8px;font-weight:400}
+.row strong{font-size:16px}
+.row[aria-current=true]{background:var(--card);box-shadow:inset 0 0 0 1px var(--gold)}
+.row .mut{grid-column:1}
+.row .r{grid-row:1/3;grid-column:2;text-align:right;font-size:14px;align-self:center}
+.panel{background:var(--card);border-radius:12px;padding:18px;margin-bottom:16px}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.msg{font-size:15px;margin-top:10px;min-height:22px}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.err{color:var(--err)}
+.rel{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;padding:10px 0;border-top:1px solid var(--line);align-items:center}
+.rel button.link{border:0;padding:0;min-height:28px;color:var(--ink);text-align:left;text-decoration:underline;text-decoration-color:var(--dim);text-underline-offset:3px}
+.rel p{font-size:14px;overflow-wrap:anywhere}
+.type{color:var(--gold);font-size:14px}
+summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}
+.cand{border-top:1px solid var(--line);padding:14px 0}
+.cand .g{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.cand .g>:last-child{grid-column:1/-1}
+.cand .h{display:flex;gap:10px;align-items:center;justify-content:space-between}
+.cand .h label{display:flex;gap:10px;align-items:center;color:var(--ink);font-size:16px;min-height:44px}
+.cand input[type=checkbox]{width:22px;height:22px;margin:0;accent-color:var(--gold);flex:none}
+.quote{font-size:15px;margin-top:8px;overflow-wrap:anywhere}
+a{color:var(--gold)}
+#toast{position:fixed;inset:auto 16px 16px;margin:auto;max-width:460px;background:var(--ink);color:#14151a;border-radius:10px;padding:8px 8px 8px 16px;display:flex;justify-content:space-between;align-items:center;gap:12px;z-index:5}
+#toast button{border-color:#14151a}
+@media(max-width:820px){main{grid-template-columns:minmax(0,1fr)}#side{position:static}#list{max-height:46vh}#bars{height:190px}#bars .n{font-size:13px}}
+@media(max-width:520px){#bars{gap:2px}#bars button{font-size:13px}#bars .d span{display:none}.cand .g{grid-template-columns:minmax(0,1fr)}}
+</style></head><body>
+<header>
+  <div class="top"><div><h1>Influencias</h1><p class="mut" id="sum">Cargando la base…</p></div>
+</div>
+  <div id="bars" role="group" aria-label="Directores por década"></div>
+  <p class="mut key">Directores por década. En <b>dorado</b>, los que ya tienen influencias recibidas. Toca una década para filtrar.</p>
+  <div class="filters">
+    <label>Contar el año por<select id="fMode"><option value="any">Alguna película</option><option value="first">Primera película</option></select></label>
+    <div><label for="fFrom">Años, desde y hasta</label><div class="pair" style="margin-top:3px"><input id="fFrom" type="number" placeholder="1960" aria-label="Desde el año"><input id="fTo" type="number" placeholder="1969" aria-label="Hasta el año"></div></div>
+    <label>País<select id="fCountry"><option value="">Todos</option></select></label>
+    <label>Influencias<select id="fState"><option value="">Todos</option><option value="none">Sin ninguna recibida</option><option value="ready">Con consolidado y sin cargar</option><option value="room">Con cupos libres</option><option value="full">Sin cupos libres</option></select></label>
+    <label>Nombre o movimiento<input id="fText" type="search" placeholder="New Wave" autocomplete="off"></label>
+    <label>Ordenar por<select id="fSort"><option value="room">Más cupos libres</option><option value="year">Primera película</option><option value="in">Más influencias recibidas</option><option value="out">Más influyentes</option><option value="name">Nombre</option></select></label>
+  </div>
+</header>
+<main>
+  <section id="side" aria-label="Directores">
+    <div class="bar"><span id="count" aria-live="polite" class="mut"></span><button id="clear">Limpiar filtros</button></div>
+    <div id="list"></div>
+  </section>
+  <section id="detail" aria-label="Director">
+    <div class="panel" id="empty"><h2>Elige un director</h2><p class="mut" style="margin-top:8px">Verás sus influencias y su consolidado. Desde ahí Claude puede extraer relaciones del texto o buscar nuevas en la web. Nada se guarda sin que lo apruebes.</p></div>
+    <div id="dir" hidden>
+      <div class="panel"><h2 id="dName"></h2><p class="mut" id="dMeta" style="margin:6px 0 14px"></p>
+        <h3 id="inT"></h3><div id="inL"></div><details id="outW"><summary id="outT"></summary><div id="outL"></div></details></div>
+      <div class="panel"><h3>Consolidado</h3>
+        <textarea id="text" aria-label="Consolidado" placeholder="Citas, fuentes y películas de este director"></textarea>
+        <div class="acts"><button id="save">Guardar consolidado</button><button class="main" id="extract">Extraer con Claude</button><button class="main" id="research" hidden>Investigar en la web</button><button id="stop" hidden>Detener</button><button id="manual">Agregar a mano</button></div>
+        <p class="msg" id="msg" aria-live="polite"></p>
+        <p class="mut">Claude usa los límites de tu plan. Investigar gasta más que extraer.</p></div>
+    </div>
+    <div class="panel" id="cands" hidden><div class="bar"><h3 id="cT" style="margin:0"></h3><button id="drop">Descartar todas</button></div>
+      <div id="cL"></div>
+      <div class="acts"><button class="main" id="saveC"></button><button id="toText" hidden>Sumar hallazgos al consolidado</button></div><p class="msg" id="cMsg" aria-live="polite"></p></div>
+  </section>
+</main>
+<div id="toast" role="status" hidden><span></span><button>Deshacer</button></div>
+<datalist id="dirs"></datalist><datalist id="movs"></datalist>
+<script src="app.js"></script>
+</body></html>
