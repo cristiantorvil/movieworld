@@ -29,6 +29,9 @@ const html = `<!doctype html>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Cine Elo</title>
+<link rel="manifest" href="../manifest.webmanifest" />
+<link rel="apple-touch-icon" href="../icons/icon-192.png" />
+<meta name="theme-color" content="#101116" />
 <link rel="icon" href="${icon}" />
 <style>
   html, body { margin:0; padding:0; background:#101116; }

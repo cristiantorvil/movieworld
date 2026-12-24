@@ -601,7 +601,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
       const dropped = results.filter((r) => r.status === "stale" || r.status === "missing").length;
       if (dropped) {
         showToast(
-          `${dropped} duelo${dropped === 1 ? "" : "s"} no se guardó: la peli ya no está en la Sheet o cambió de vista/watchlist.`,
+          `${dropped} duelo${dropped === 1 ? "" : "s"} no se guardó: la peli ya no está en la base o cambió de vista/watchlist.`,
           { isError: true }
         );
       }
@@ -627,23 +627,23 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
     })
       .then((stats) => {
         if (stats.stopped) {
-          showToast("Apps Script no está contestando — reintentá en unos minutos.", { isError: true });
+          showToast("La base no está contestando — reintenta en unos minutos.", { isError: true });
           return;
         }
-        setForcedSync("Trayendo de la Sheet…");
+        setForcedSync("Trayendo de la base…");
         return refreshFromSheet({ force: true, light: true, retries: 2 }).then((r) => {
           const parts = [];
           parts.push(uploaded ? `${uploaded} cambio${uploaded === 1 ? "" : "s"} subido${uploaded === 1 ? "" : "s"}` : "nada pendiente para subir");
           if (r.ok) {
             parts.push(
               r.changedCount
-                ? `${r.changedCount} peli${r.changedCount === 1 ? "" : "s"} actualizada${r.changedCount === 1 ? "" : "s"} desde la Sheet`
-                : "la Sheet no tenía nada nuevo"
+                ? `${r.changedCount} peli${r.changedCount === 1 ? "" : "s"} actualizada${r.changedCount === 1 ? "" : "s"} desde la base`
+                : "no había nada nuevo"
             );
           } else {
-            parts.push("no se pudo traer la Sheet");
+            parts.push("no se pudo leer la base");
           }
-          if (stats.rejected) parts.push(`${stats.rejected} rechazado${stats.rejected === 1 ? "" : "s"} por la Sheet`);
+          if (stats.rejected) parts.push(`${stats.rejected} rechazado${stats.rejected === 1 ? "" : "s"} por la base`);
           showToast((r.ok && !stats.rejected ? "Sincronizado ✓ — " : "") + parts.join(" · "), {
             isError: !r.ok || !!stats.rejected,
           });
@@ -985,17 +985,17 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
       setResult(null);
       setPair(null);
       setRestoreMsg(
-        `Listo: ${r.updatedCount} actualizadas, ${r.newCount} películas nuevas agregadas desde el Sheet.`
+        `Listo: ${r.updatedCount} actualizadas, ${r.newCount} películas nuevas agregadas desde la base.`
       );
     } else if (r.skipped) {
       setRestoreMsg(
-        `El Sheet devolvió muy pocas películas (${r.total} contra ${movies.length} que ` +
-          `ya tenés) — probablemente una respuesta a medias de Apps Script, no lo real. ` +
+        `La base devolvió muy pocas películas (${r.total} contra ${movies.length} que ` +
+          `ya tienes) — probablemente una respuesta a medias, no lo real. ` +
           `No se tocó nada. Probá de nuevo en un rato.`
       );
     } else {
       setRestoreMsg(
-        "No se pudo conectar con el Sheet después de varios intentos. Probá de nuevo en un rato."
+        "No se pudo conectar con la base después de varios intentos. Prueba de nuevo en un rato."
       );
     }
     setRestoringFromSheet(false);
@@ -1043,7 +1043,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
         sentRows += entries.length;
       }
       setResyncMsg(
-        `Listo: ${sentSnapshots} corte(s), ${sentRows} filas mandadas al Sheet.`
+        `Listo: ${sentSnapshots} corte(s), ${sentRows} filas mandadas a la base.`
       );
     } catch (e) {
       setResyncMsg("Hubo un error mandando el historial. Intenta de nuevo.");
@@ -2336,7 +2336,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
 
   const addSeries = async (title) => {
     if (!syncUrl) {
-      setError("Para agregar series hace falta la conexión con la Sheet.");
+      setError("Para agregar series hace falta conexión con la base.");
       return;
     }
     setTmdbLookupBusy(true);
@@ -2552,7 +2552,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
   const removeMovie = (id) => {
     const movie = movies.find((m) => m.id === id);
     if (!movie) return;
-    if (!window.confirm(`¿Quitar "${movie.title}"? Esto la borra de la Sheet.`)) return;
+    if (!window.confirm(`¿Quitar "${movie.title}"? Esto la borra de la base.`)) return;
     setMovies((current) => current.filter((m) => m.id !== id));
     if (pair && pair.some((p) => p.id === id)) {
       setPair(null);
@@ -2567,7 +2567,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
     ).then((r) => {
       if (r && r.ok) return;
       showToast(
-        `"${movie.title}" no se pudo confirmar borrada todavía (Apps Script no contestó) — se sigue reintentando sola.`,
+        `"${movie.title}" no se pudo confirmar borrada todavía (la base no contestó) — se sigue reintentando sola.`,
         { actionLabel: "Reintentar ahora", onAction: syncNow, isError: true, timeoutMs: 15000 }
       );
     });
@@ -2776,7 +2776,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
     if (!movies) return;
     if (
       !window.confirm(
-        `Esto va a pisar el elo/duelos de ${modeMovies.length} pelis en la Sheet con lo que tenés en ESTE navegador. ` +
+        `Esto va a pisar el elo/duelos de ${modeMovies.length} pelis en la base con lo que tienes en ESTE navegador. ` +
           "Si otro dispositivo jugó duelos más recientes que no llegaron acá, esos se pierden. ¿Seguro?"
       )
     )
@@ -2790,7 +2790,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
       });
       setRestoreMsg(
         `Listo: ${stats.updated} actualizadas` +
-          (stats.skipped ? `, ${stats.skipped} no encontradas en la Sheet` : "") +
+          (stats.skipped ? `, ${stats.skipped} no encontradas en la base` : "") +
           "."
       );
     } catch (e) {
@@ -3230,15 +3230,15 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
             <span>
               {forcedSync ||
                 (pendingCount > 0
-                  ? `⟳ Subiendo ${pendingCount} cambio${pendingCount === 1 ? "" : "s"} a la Sheet…`
-                  : "✓ Sincronizado con la Sheet")}
+                  ? `⟳ Subiendo ${pendingCount} cambio${pendingCount === 1 ? "" : "s"} a la base…`
+                  : "✓ Todo guardado")}
             </span>
             <button
               type="button"
               className="status-btn"
               onClick={syncNow}
               disabled={!!forcedSync}
-              title="Sincronizar ahora (subir y traer de la Sheet)"
+              title="Sincronizar ahora (subir y traer de la base)"
               aria-label="Sincronizar ahora"
             >
               ⟳
@@ -3246,7 +3246,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
           </p>
           {sheetStale && (
             <p className="status-line status-warn">
-              <span>⚠ No se pudo traer la Sheet, mostrando lo último guardado.</span>
+              <span>⚠ Sin conexión con la base, mostrando lo último guardado.</span>
               <button
                 type="button"
                 className="status-btn"
@@ -3305,12 +3305,10 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
         {isRW && !rwBackendOk ? (
           <section>
             <div className="empty">
-              <p className="empty-title">Falta actualizar Apps Script.</p>
+              <p className="empty-title">Falta actualizar los datos.</p>
               <p className="empty-body">
-                Rewatch guarda su propio Elo en columnas nuevas de la Sheet, y el
-                backend publicado todavía no las conoce. Sube la versión nueva
-                de Código.js y publica una "Nueva versión" de la
-                implementación; después toca ⟳ arriba.
+                Rewatch necesita leer la base al menos una vez en este
+                navegador. Con internet, toca ⟳ arriba.
               </p>
             </div>
           </section>
@@ -4834,7 +4832,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
 
             <div className="sync-panel">
               <p className="sync-title">
-                Sincronización con Google Sheets
+                Sincronización
                 {syncStatus === "ok" && (
                   <span className="sync-badge sync-ok">● conectado</span>
                 )}
@@ -4845,20 +4843,6 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                   <span className="sync-badge sync-error">● error</span>
                 )}
               </p>
-              <input
-                className="add-input"
-                type="text"
-                placeholder="URL del webhook de Apps Script"
-                value={syncUrlInput}
-                onChange={(e) => setSyncUrlInput(e.target.value)}
-                style={{ width: "100%", marginBottom: "8px" }}
-              />
-              <button
-                className="skip"
-                onClick={() => saveSyncUrl(syncUrlInput.trim())}
-              >
-                guardar URL
-              </button>{" "}
               {!isRW && <button
                 className="skip"
                 onClick={bulkSyncAll}
@@ -4867,7 +4851,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                 {bulkSyncing
                   ? `sincronizando… ${bulkSyncProgress}/${modeMovies.length}`
                   : isWL
-                  ? "subir mi watchlist local a la Sheet"
+                  ? "subir mi watchlist local a la base"
                   : "sincronizar todo mi progreso ahora"}
               </button>}{" "}
               <button
@@ -4877,7 +4861,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
               >
                 {restoringFromSheet
                   ? "restaurando…"
-                  : "restaurar mi progreso desde el Sheet"}
+                  : "restaurar mi progreso desde la base"}
               </button>
               {restoreMsg && (
                 <p className="sync-hint" style={{ margin: "6px 0 0" }}>
@@ -4886,9 +4870,9 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
               )}
               <p className="sync-hint">
                 <strong>"Sincronizar todo"</strong> manda lo que tienes en{" "}
-                <em>este</em> navegador hacia el Sheet (pisa el Sheet).{" "}
+                <em>este</em> navegador hacia la base (pisa la base).{" "}
                 <strong>"Restaurar"</strong> hace lo contrario: trae lo que
-                hay en el Sheet hacia este navegador (pisa lo local). Usa
+                hay en la base hacia este navegador (pisa lo local). Usa
                 "restaurar" siempre que abras la app en un dispositivo nuevo
                 o si algo quedó desincronizado.
               </p>
@@ -4904,7 +4888,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                 <br />
                 Cada {SNAPSHOT_INTERVAL} duelos se guarda automáticamente la
                 posición, elo e ID de TMDB del top {SNAPSHOT_TOP_N}, tanto
-                local como en la hoja "HISTORY" de tu Google Sheet (respaldo).
+                en este navegador como en la base.
               </p>
               <button
                 className="skip"
@@ -4914,7 +4898,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
               >
                 {resyncingHistory
                   ? "mandando historial…"
-                  : "reenviar historial local al Sheet"}
+                  : "reenviar historial local a la base"}
               </button>
               {resyncMsg && (
                 <p className="sync-hint" style={{ margin: "6px 0 0" }}>
@@ -5082,7 +5066,7 @@ function LetterboxdImport({ onDone }) {
             `${items.length} nuevas para importar · ${csvItems.length - items.length} ya estaban en tu catálogo.`
           );
         })
-        .catch((err) => setSummary(`No se pudo comparar con la Sheet: ${err.message}`));
+        .catch((err) => setSummary(`No se pudo comparar con la base: ${err.message}`));
     };
     reader.readAsText(file);
   };
@@ -5136,7 +5120,7 @@ function LetterboxdImport({ onDone }) {
             }
             return true;
           });
-        setProgress({ pct: Math.round((done / total) * 100), text: `Guardando en la Sheet ${done}/${total}…` });
+        setProgress({ pct: Math.round((done / total) * 100), text: `Guardando en la base ${done}/${total}…` });
         const createData = payload.length ? await postJson(payload, true) : { ok: true, created: [] };
         created += ((createData && createData.created) || []).length;
         done += chunk.length;

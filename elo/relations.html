@@ -4,6 +4,9 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Influencias — MovieWorld</title>
+<link rel="manifest" href="../manifest.webmanifest" />
+<link rel="apple-touch-icon" href="../icons/icon-192.png" />
+<meta name="theme-color" content="#101116" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%95%B8%EF%B8%8F%3C/text%3E%3C/svg%3E" />
 <style>
   :root {
@@ -174,14 +177,14 @@
     <a class="back" href="../index.html">← MovieWorld</a>
     <header>
       <h1>🕸️ Influencias</h1>
-      <p>Revisa el consolidado de un director y carga sus influencias en RELATIONS sin abrir la Sheet.</p>
+      <p>Revisa el consolidado de un director y carga sus influencias.</p>
     </header>
 
     <div class="section">
       <h2>Director</h2>
       <div class="row">
         <div class="grow">
-          <label for="dirInput">Nombre (tal cual en DIRECTORS)</label>
+          <label for="dirInput">Nombre</label>
           <input type="text" id="dirInput" list="dirList" placeholder="Ej. Aki Kaurismäki" autocomplete="off" />
           <datalist id="dirList"></datalist>
         </div>
@@ -249,9 +252,20 @@
         <div class="dir-head">
           <strong id="dirName"></strong>
           <span id="dirMeta"></span>
-          <span class="pill err hidden" id="dirMissing">no está en DIRECTORS</span>
-          <button class="btn small hidden" id="addDirBtn">➕ Agregar a DIRECTORS</button>
+          <span class="pill err hidden" id="dirMissing">no está en tus directores</span>
+          <button class="btn small hidden" id="addDirBtn">➕ Agregar a tus directores</button>
         </div>
+
+        <details id="sheetWrap">
+          <summary>Corregir ficha</summary>
+          <div class="filters" style="margin-top:8px;">
+            <div><label for="dCountry">País</label><input type="text" id="dCountry" autocomplete="off" /></div>
+            <div><label for="dMovement">Movimiento</label><input type="text" id="dMovement" autocomplete="off" /></div>
+            <div><label for="dLanguage">Idioma</label><input type="text" id="dLanguage" autocomplete="off" /></div>
+          </div>
+          <div class="row" style="margin-top:8px;"><button class="btn" id="saveSheetBtn">Guardar ficha</button></div>
+          <p class="status" id="sheetStatus"></p>
+        </details>
 
         <details id="moviesWrap" open>
           <summary>Películas en tu catálogo (<span id="moviesCount">0</span>)</summary>
@@ -267,7 +281,7 @@
       </div>
 
       <div class="section">
-        <h2>Consolidado <span class="count">(DIRECTORS.detail)</span></h2>
+        <h2>Consolidado</h2>
         <textarea id="detail" rows="9" placeholder="Lo que vas armando con Claude: citas, fuentes, películas…"></textarea>
         <div class="row" style="margin-top:8px;">
           <button class="btn" id="saveDetailBtn">Guardar consolidado</button>
@@ -365,7 +379,7 @@ import {
     });
     return d;
   }).catch(function (err) {
-    setStatus($("dirStatus"), "No se pudo leer TYPES/DIRECTORS: " + err.message, "err");
+    setStatus($("dirStatus"), "No se pudieron leer los tipos y directores: " + err.message, "err");
   });
 
   function typeLabel(t) {
@@ -515,7 +529,7 @@ import {
     name = String(name || "").trim();
     if (!name) return;
     $("loadBtn").disabled = true;
-    setStatus($("dirStatus"), "Leyendo RELATIONS…");
+    setStatus($("dirStatus"), "Leyendo influencias…");
     return getJson({ action: "directorRelations", director: name }).then(function (d) {
       $("loadBtn").disabled = false;
       if (!d.ok) { setStatus($("dirStatus"), "Error: " + d.error, "err"); return; }
@@ -551,7 +565,7 @@ import {
       var del = document.createElement("button");
       del.className = "btn small ghost";
       del.textContent = "🗑";
-      del.title = "Borrar fila " + r.row + " de RELATIONS";
+      del.title = "Borrar esta influencia";
       del.onclick = function () { deleteRelation(r, del); };
       div.appendChild(del);
       el.appendChild(div);
@@ -573,10 +587,11 @@ import {
 
   function renderDirector() {
     renderMovies();
+    fillSheet();
     $("dirPanel").classList.remove("hidden");
     $("dirName").textContent = current.director;
     $("dirMeta").textContent = current.exists
-      ? (current.movement ? current.movement + " · " : "") + "fila " + current.row
+      ? [current.country, current.movement].filter(Boolean).join(" · ")
       : "";
     $("dirMissing").classList.toggle("hidden", current.exists);
     $("addDirBtn").classList.toggle("hidden", current.exists);
@@ -595,8 +610,10 @@ import {
     return getJson({ action: "directorRelations", director: current.director }).then(function (d) {
       if (d.ok) {
         var detail = $("detail").value;
+        var sheet = Object.keys(SHEET).map(function (k) { return $(SHEET[k]).value; });
         current = d;
         renderDirector();
+        Object.keys(SHEET).forEach(function (k, i) { $(SHEET[k]).value = sheet[i]; });
         $("detail").value = detail; // no pisar lo que se esté editando
       }
     }).catch(function () {});
@@ -605,7 +622,7 @@ import {
   function deleteRelation(r, btn) {
     var txt = r.source_director + " (" + (r.source_movie || "—") + ") → " +
       r.target_director + " (" + (r.target_movie || "—") + ")";
-    if (!confirm("¿Borrar de RELATIONS?\n\n" + txt)) return;
+    if (!confirm("¿Borrar esta influencia?\n\n" + txt)) return;
     btn.disabled = true;
     post({ type: "deleteRelations", items: [{
       row: r.row,
@@ -646,11 +663,45 @@ import {
       .catch(function () { btn.disabled = false; alert("No se pudo conectar con el backend."); });
   };
 
+  // ── Ficha: país, movimiento e idioma ──
+  var SHEET = { country: "dCountry", movement: "dMovement", language: "dLanguage" };
+  function fillSheet() {
+    $("sheetWrap").classList.toggle("hidden", !current.exists);
+    Object.keys(SHEET).forEach(function (k) { $(SHEET[k]).value = current[k] || ""; });
+    setStatus($("sheetStatus"), "");
+  }
+  $("saveSheetBtn").onclick = function () {
+    var target = current, changes = {}, btn = $("saveSheetBtn");
+    Object.keys(SHEET).forEach(function (k) {
+      var v = $(SHEET[k]).value.trim();
+      if (v !== (target[k] || "")) changes[k] = v;
+    });
+    if (!Object.keys(changes).length) { setStatus($("sheetStatus"), "No hay cambios."); return; }
+    btn.disabled = true;
+    setStatus($("sheetStatus"), "Guardando…");
+    post({ type: "setDirectorFields", items: [{ director: target.director, overwrite: true, changes: changes }] }).then(function (d) {
+      btn.disabled = false;
+      var res = d.ok && d.results && d.results[0];
+      if (!res || !res.ok) { setStatus($("sheetStatus"), "Error: " + ((res && res.error) || d.error), "err"); return; }
+      Object.assign(target, changes);
+      directors.forEach(function (x) {
+        if (x.name === target.director) { x.country = target.country || ""; x.movement = target.movement || ""; }
+      });
+      renderExplorer();
+      if (current !== target) return;
+      $("dirMeta").textContent = [target.country, target.movement].filter(Boolean).join(" · ");
+      setStatus($("sheetStatus"), "Ficha guardada ✓", "ok");
+    }).catch(function () {
+      btn.disabled = false;
+      setStatus($("sheetStatus"), "No se pudo conectar. Reintenta.", "err");
+    });
+  };
+
   // ── Consolidado ──
   $("saveDetailBtn").onclick = function () {
     if (!current) return;
     if (!current.exists) {
-      setStatus($("detailStatus"), "Primero agrega el director a DIRECTORS (botón de arriba).", "err");
+      setStatus($("detailStatus"), "Primero agrega el director (botón de arriba).", "err");
       return;
     }
     var btn = $("saveDetailBtn");
@@ -906,7 +957,7 @@ import {
     b.className = "btn small";
     b.style.marginTop = "6px";
     b.style.marginRight = "6px";
-    b.textContent = "➕ Agregar " + name + " a DIRECTORS";
+    b.textContent = "➕ Agregar " + name + " a tus directores";
     b.onclick = function () {
       b.disabled = true;
       post({ type: "addDirectors", items: [{ director: name }] }).then(function (d) {
@@ -929,7 +980,7 @@ import {
   function runCheck() {
     var pend = cands.filter(function (c) { return !c.saved; });
     if (!pend.length) return Promise.resolve();
-    setStatus($("saveStatus"), "Revisando contra MOVIES/DIRECTORS/RELATIONS…");
+    setStatus($("saveStatus"), "Revisando contra tu base…");
     $("recheckBtn").disabled = true;
     return post({ type: "checkRelations", items: pend.map(function (c) { return c.item; }) }).then(function (d) {
       $("recheckBtn").disabled = false;
@@ -971,7 +1022,7 @@ import {
       return it;
     });
     $("saveBtn").disabled = true;
-    setStatus($("saveStatus"), "Guardando en RELATIONS…");
+    setStatus($("saveStatus"), "Guardando…");
     post({ type: "addRelations", items: items }).then(function (d) {
       if (!d.ok) { setStatus($("saveStatus"), "Error: " + d.error, "err"); updateSaveBtn(); return; }
       var fails = [];
@@ -999,5 +1050,6 @@ import {
   }
 })();
 </script>
+<script src="../nav.js"></script>
 </body>
 </html>

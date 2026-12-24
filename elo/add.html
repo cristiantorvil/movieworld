@@ -4,6 +4,9 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Agregar película — Cine Elo</title>
+<link rel="manifest" href="../manifest.webmanifest" />
+<link rel="apple-touch-icon" href="../icons/icon-192.png" />
+<meta name="theme-color" content="#101116" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%AC%3C/text%3E%3C/svg%3E" />
 <style>
   :root {
@@ -235,7 +238,7 @@
     <a class="back" href="../index.html">← MovieWorld</a>
     <header>
       <h1>🎬 Agregar película</h1>
-      <p>Busca en TMDB y se guarda directo en la Sheet — aparece en Cine Elo la próxima vez que sincronices ahí.</p>
+      <p>Busca en TMDB y se guarda directo en tu base — aparece en Cine Elo la próxima vez que sincronices ahí.</p>
     </header>
 
     <div class="field">
@@ -279,7 +282,7 @@
         </div>
       </div>
 
-      <button class="btn-gold" id="saveBtn">Guardar en la Sheet</button>
+      <button class="btn-gold" id="saveBtn">Guardar película</button>
       <button class="btn-ghost" id="cancelBtn">elegir otra</button>
       <p class="status" id="status"></p>
     </div>
@@ -662,5 +665,6 @@ import {
   migrateOldPendingSync().then(flushPendingSync);
 })();
 </script>
+<script src="../nav.js"></script>
 </body>
 </html>

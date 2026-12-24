@@ -1,13 +1,15 @@
-// Service Worker de Cine Elo — solo existe para el Background Sync de la
+// Service Worker de Cine Elo — Background Sync de la
 // cola de guardados pendientes (ver PENDING_SYNC en edit.html/add.html/
-// index.html). No cachea nada ni intercepta fetch: cada página se sigue
-// sirviendo normal, esto únicamente permite que el navegador reintente un
-// guardado en segundo plano aunque se cierren todas las pestañas de
-// Cine Elo, en cuanto haya conexión.
+// index.html): permite que el navegador reintente un guardado en segundo
+// plano aunque se cierren todas las pestañas de Cine Elo, en cuanto haya
+// conexión. Abrir las páginas sin internet lo resuelve ../offline.js.
 //
 // IMPORTANTE: los service workers no tienen acceso a localStorage, por
 // eso la cola vive en IndexedDB (misma base "cine-elo-db" que usan las
 // páginas) — es el único storage compartido entre página y worker.
+
+self.OFFLINE = { name: "mw-elo-1", pages: ["index.html", "add.html", "edit.html", "relations.html", "frontend/shared-engine.js", "../nav.js", "../manifest.webmanifest"] };
+importScripts("../offline.js");
 
 var SYNC_URL =
   "https://jjhjnmkacdngppjgqqez.supabase.co/functions/v1/api";
@@ -164,6 +166,7 @@ function flushAll() {
 
 self.addEventListener("install", function (event) {
   self.skipWaiting();
+  event.waitUntil(precache());
 });
 
 self.addEventListener("activate", function (event) {
