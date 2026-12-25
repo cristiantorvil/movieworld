@@ -488,7 +488,8 @@ ${guides.influencias || ""}${web ? "\n\n" + (guides.investigar || "") : ""}
 </criteria>
 ${listOf("types", types.map(t => `${t.type.replace(/^\d+-/, "")}: ${t.desc}`))}
 ${listOf("subject_filmography", filmsOf(d).map(m => `${m.title} (${m.year})`))}
-${listOf("already_loaded", [...got(d), ...rels.filter(r => low(r.target_director) !== low(d.name) && filmsOf(d).some(m => String(m.id) === String(r.target_movie_id)))].map(r => `${r.source_director} | ${r.source_movie} | ${r.target_movie} | ${r.type.replace(/^\d+-/, "")}`))}`;
+${listOf("already_loaded", [...got(d), ...rels.filter(r => low(r.target_director) !== low(d.name) && filmsOf(d).some(m => String(m.id) === String(r.target_movie_id)))].map(r => `${r.source_director} | ${r.source_movie} | ${r.target_movie} | ${r.type.replace(/^\d+-/, "")}`))}
+${listOf("already_proposed", cands.filter(c => c.owner === d.id && !c.done).map(c => `${c.source_director} | ${c.source_movie} | ${c.target_movie}`))}`;
 const FORMAT = web => `Answer with a JSON array only, empty if there is nothing, strongest evidence first:
 [{"target_director":"","target_movie":"","source_director":"","source_movie":"","type":"General influence","inferred":[],"flag":"","points":[{"text":"","source":"Outlet year"${web ? `,"url":"https://..."` : ""}}]}]
 - "source_*" is who influences; "target_*" is who receives the influence.
@@ -496,8 +497,9 @@ const FORMAT = web => `Answer with a JSON array only, empty if there is nothing,
 - "flag": the doubt the user must settle, in Spanish, or "".
 - "points": one per point as defined in the criteria, each a short quote or description in English.${web ? " The url must be the exact page you saw in your search results." : ""}
 - Co-directed films: if the influencing film has two directors, write both in "source_director" as "A & B"; the page keeps one. In "target_director" give only the director asked about.
-- Skip pairs already loaded, also those loaded on a co-director of the same film.`;
+- Skip pairs already loaded or already proposed, also those loaded on a co-director of the same film.`;
 const extractPrompt = (d, text) => `Extract from the notes the film influences on ${d.name}, applying the criteria. Use only what the notes support, nothing you know from elsewhere, except the films you propose as inferred.
+Return at most ${BATCH} influences that are not already loaded or proposed, the best documented first: declared influences before posters, clips and passing mentions. Give each one 1 or 2 points, each under 25 words.
 
 ${FORMAT(false)}
 
@@ -560,9 +562,22 @@ ${text || "(empty)"}
 function parseList(text) {
   const end = text.lastIndexOf("]");
   for (let i = text.indexOf("["); i > -1 && i < end; i = text.indexOf("[", i + 1)) {
-    try { const v = JSON.parse(text.slice(i, end + 1)); if (Array.isArray(v) && v.every(x => x && typeof x === "object")) return v } catch {}
+    try { const v = JSON.parse(text.slice(i, end + 1)); if (Array.isArray(v) && v.every(x => x?.source_director) && (v.length || !text.includes('"source_director"'))) return v } catch {}
   }
-  return null;
+  return rescue(text);
+}
+// Respuesta cortada a la mitad: se aprovechan los objetos que alcanzaron a llegar completos.
+function rescue(text) {
+  const out = []; let from = -1, depth = 0, str = false, skip = false;
+  for (let i = Math.max(text.search(/\[\s*\{/), 0); i < text.length; i++) {
+    const c = text[i];
+    if (skip) { skip = false; continue }
+    if (str) { if (c === "\\") skip = true; else if (c === '"') str = false; continue }
+    if (c === '"') str = depth > 0;
+    else if (c === "{") { if (!depth++) from = i }
+    else if (c === "}" && depth && !--depth) try { const o = JSON.parse(text.slice(from, i + 1)); if (o.source_director) out.push(o) } catch {}
+  }
+  return out.length ? out : null;
 }
 const SAMPLE_ERR = {rate_limited: "Llegaste al límite de uso por ahora. Espera un rato y prueba de nuevo.", refused: "Claude no quiso responder esto.", session_expired: "Tu sesión venció. Vuelve a entrar a Claude.", prompt_too_large: "El consolidado es demasiado largo para una sola consulta."};
 async function ask(web, level = 1, clue = "") {
@@ -577,7 +592,7 @@ async function ask(web, level = 1, clue = "") {
     clearInterval(timer);
     const list = parseList(r.text);
     if (web && list && !clue) { depth[d.id] = Math.max(level, depth[d.id] || 0); try { localStorage.setItem("depth", JSON.stringify(depth)) } catch {} depthLabel() }
-    if (!list) say(r.truncated ? "La respuesta quedó cortada. Prueba con un consolidado más corto." : "La respuesta no vino en el formato esperado. Prueba de nuevo.", "err");
+    if (!list) say(r.truncated ? "La respuesta quedó cortada antes de la primera propuesta. Toca el botón de nuevo." : "La respuesta no vino en el formato esperado. Prueba de nuevo.", "err");
     else if (!list.length) {
       if (clue) say(`No encontré una fuente que una "${clue}" con ${d.name}. Prueba con otras palabras o el título original. Si tienes la fuente, usa "Agregar a mano".`);
       else if (web && !text && !got(d).length) await markNa(d);
@@ -587,7 +602,7 @@ async function ask(web, level = 1, clue = "") {
       const urls = new Set((r.sources || []).map(s => norm(s.url)));
       if (web) for (const i of list) i.sure = pointsOf(i).every(p => urls.has(norm(p.url)));
       const from = seq; if (cur === d) $("cMsg").textContent = ""; addCands(list, web ? "web" : "claude", d);
-      say(`${list.length} ${list.length === 1 ? "propuesta" : "propuestas"} para ${d.name}. ${cur === d ? "Guarda cada una con su botón." : "Elígelo en la lista para verlas."}`, "ok");
+      say(`${list.length} ${list.length === 1 ? "propuesta" : "propuestas"} para ${d.name}. ${cur === d ? "Guarda cada una con su botón." : "Elígelo en la lista para verlas."}${r.truncated ? " La respuesta llegó cortada, así que pueden faltar: toca de nuevo para las demás." : !web && list.length >= BATCH ? " Van de a 12: toca de nuevo para las siguientes." : ""}`, "ok");
       if (cur === d) $("cands").scrollIntoView({behavior: "smooth"});
       if (web) await append(d, cands.filter(c => c.n > from && c.points.length));
     }
