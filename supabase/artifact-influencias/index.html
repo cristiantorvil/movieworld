@@ -38,6 +38,10 @@ label>input,label>select{color:var(--ink);margin-top:3px}
 #bars button[aria-pressed=true] .d{color:#14151a;background:var(--gold);font-weight:700}
 #bars.sel button[aria-pressed=false] .b{opacity:.4}
 .key b{color:var(--gold)}
+.find{margin:14px 0}
+.find input{font-size:17px;height:50px;margin-top:4px;border-color:var(--gold)}
+#hits:not(:empty){border:1px solid var(--line);border-radius:10px;margin-top:6px;overflow:hidden}
+#hits .row:last-child{border-bottom:0}
 .filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:16px}
 .pair{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:6px}.pair button{padding:0}
 main{display:grid;grid-template-columns:minmax(0,370px) minmax(0,1fr);gap:24px;align-items:start}
@@ -76,6 +80,7 @@ a{color:var(--gold)}
 <header>
   <div class="top"><div><h1>Influencias</h1><p class="mut" id="sum">Cargando la base…</p></div>
 </div>
+  <div class="find"><label for="find">Buscar un director</label><input id="find" type="search" placeholder="Escribe su nombre o apellido" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><div id="hits" aria-live="polite"></div></div>
   <div id="bars" role="group" aria-label="Directores por década"></div>
   <p class="mut key">Directores según el año de su película más antigua. En <b>dorado</b>, los que ya tienen influencias recibidas. <span id="keyT"></span></p>
   <button id="decs" hidden style="margin-bottom:12px">Volver a las décadas</button>
@@ -83,7 +88,7 @@ a{color:var(--gold)}
     <div><label for="fYear">Año de su primera película</label><div class="pair" style="margin-top:3px"><button id="yPrev" aria-label="Año anterior">‹</button><input id="fYear" type="number" inputmode="numeric" placeholder="Todos"><button id="yNext" aria-label="Año siguiente">›</button></div></div>
     <label>País<select id="fCountry"><option value="">Todos</option></select></label>
     <label>Influencias<select id="fState"><option value="">Todos</option><option value="none">Sin ninguna recibida</option><option value="ready">Con consolidado y sin cargar</option><option value="room">Con cupos libres</option><option value="full">Sin cupos libres</option></select></label>
-    <label>Nombre o movimiento<input id="fText" type="search" placeholder="New Wave" autocomplete="off"></label>
+    <label>Movimiento<input id="fText" type="search" placeholder="New Wave" autocomplete="off"></label>
     <label>Ordenar por<select id="fSort"><option value="room">Más cupos libres</option><option value="year">Primera película</option><option value="in">Más influencias recibidas</option><option value="out">Más influyentes</option><option value="name">Nombre</option></select></label>
   </div>
 </header>

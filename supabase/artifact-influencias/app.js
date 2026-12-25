@@ -111,7 +111,7 @@ function draw() {
   askLabel();
   if (!ready) return;
   const top = $("list").scrollTop;
-  drawBars(); drawList(); $("list").scrollTop = top;
+  drawBars(); drawList(); drawHits(); $("list").scrollTop = top;
     $("sum").textContent = `${dirs.size.toLocaleString("es-CL")} directores, ${rels.length.toLocaleString("es-CL")} influencias cargadas.`;
   drawRels();
 }
@@ -616,6 +616,27 @@ $("decs").onclick = () => { dec = 0; $("fYear").value = ""; refilter() };
 $("yPrev").onclick = () => stepYear(-1);
 $("yNext").onclick = () => stepYear(1);
 $("clear").onclick = () => { dec = 0; FILTERS.forEach(f => $(f).tagName === "SELECT" ? $(f).selectedIndex = 0 : $(f).value = ""); refilter() };
+// Buscador: mira a todos los directores, sin importar los filtros puestos.
+function findDirs(text) {
+  const w = plain(text).split(/\s+/).filter(Boolean);
+  if (!w.length) return [];
+  const rank = n => n === w.join(" ") ? 0 : n.split(/[\s-]+/).pop().startsWith(w[0]) ? 1 : n.startsWith(w[0]) ? 2 : (" " + n).includes(" " + w[0]) ? 3 : 4;
+  return [...dirs.values()].map(d => ({d, n: plain(d.name)})).filter(x => w.every(t => x.n.includes(t)))
+    .sort((a, b) => rank(a.n) - rank(b.n) || b.d.max - a.d.max || a.n.localeCompare(b.n)).map(x => x.d);
+}
+function drawHits() {
+  const t = $("find").value.trim(), l = findDirs(t);
+  $("hits").innerHTML = !t ? "" : !ready ? `<p class="mut" style="padding:12px">Cargando directores…</p>` : l.slice(0, 8).map(d =>
+    `<button class="row" data-id="${esc(d.id)}"><strong>${esc(d.name)}</strong><span class="mut">${esc([d.years[0] || "sin año", has[d.id] ? "con consolidado" : d.nd ? "sin información" : "", `${got(d).length} recibidas`].filter(Boolean).join(" · "))}</span></button>`).join("")
+    + (l.length > 8 ? `<p class="mut" style="padding:10px 12px">Hay ${l.length - 8} más. Escribe algo más para acotar.</p>` : l.length ? "" : `<p class="mut" style="padding:12px">No hay ningún director con ese nombre en tu lista.</p>`);
+}
+function pickHit(id) {
+  const d = dirs.get(id); if (!d) return;
+  $("find").value = ""; drawHits(); $("find").blur(); open(d);
+}
+$("find").oninput = drawHits;
+$("find").onkeydown = e => { if (e.key === "Enter") pickHit($("hits").querySelector(".row")?.dataset.id) };
+$("hits").onclick = e => pickHit(e.target.closest(".row")?.dataset.id);
 $("list").onclick = e => {
   if (e.target.id === "more") { limit += PAGE; const t = $("list").scrollTop; drawList(); return void ($("list").scrollTop = t) }
   const d = dirs.get(e.target.closest(".row")?.dataset.id); if (d) open(d);
