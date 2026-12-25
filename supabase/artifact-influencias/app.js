@@ -118,7 +118,8 @@ function draw() {
 
 // ── Director abierto ──
 function relRow(r, other) {
-  return `<div class="rel"><div><button class="link" data-open="${esc(other)}">${esc(other)}</button><p>${esc(r.source_movie || "sin película")} → ${esc(r.target_movie || "sin película")}</p><p class="type">${esc(r.type || "sin tipo")}</p>${r.evidence ? `<p class="mut">${esc(r.evidence)}</p>` : ""}${link(r.url)}</div><button data-del="${esc(r.id)}">Borrar</button></div>`;
+  if (ed && ed.edit === r.id) return `<div class="rel edit" data-ed>${edHtml()}</div>`;
+  return `<div class="rel"><div><button class="link" data-open="${esc(other)}">${esc(other)}</button><p>${esc(r.source_movie || "sin película")} → ${esc(r.target_movie || "sin película")}</p><p class="type">${esc(r.type || "sin tipo")}</p>${r.evidence ? `<p class="mut">${esc(r.evidence)}</p>` : ""}${link(r.url)}</div><div class="two"><button data-edit="${esc(r.id)}">Editar</button><button data-del="${esc(r.id)}">Borrar</button></div></div>`;
 }
 const link = u => /^https:\/\//.test(u || "") ? `<p><a href="${esc(u)}" target="_blank" rel="noopener">${esc(u.slice(8).split("/")[0])}</a></p>` : "";
 function drawRels() {
@@ -248,12 +249,12 @@ function check(c) {
     if (r.state === "many") w.push(`"${n}" se repite: elige cuál es.`);
   }
   const k = key(c, c.t.id, c.s.id), type = normType(c.type);
-  const dup = got({name: c.target_director}).find(r => key(r, r.target_movie_id, r.source_movie_id) === k);
+  const dup = got({name: c.target_director}).find(r => r.id !== c.edit && key(r, r.target_movie_id, r.source_movie_id) === k);
   if (dup) (dup.type === type ? e : w).push(dup.type === type ? "Ya está cargada." : `Ya existe con el tipo "${dup.type || "sin tipo"}".`);
   if (cands.some(o => o !== c && o.owner === c.owner && o.n < c.n && o.t && key(o, o.t.id, o.s.id) === k && normType(o.type) === type)) e.push("Está repetida en esta lista.");
   // La misma dupla de películas ya cargada con el otro codirector.
   const same = (r, t, s) => c.t.id && c.s.id && c.t.state === "ok" && c.s.state === "ok" && String(t) === String(c.t.id) && String(s) === String(c.s.id) && (low(r.target_director) !== low(c.target_director) || low(r.source_director) !== low(c.source_director));
-  const twin = rels.find(r => same(r, r.target_movie_id, r.source_movie_id));
+  const twin = rels.find(r => r.id !== c.edit && same(r, r.target_movie_id, r.source_movie_id));
   if (twin) e.push(`Ya está cargada con el otro codirector: ${twin.source_director} → ${twin.target_director}.`);
   else if (cands.some(o => o !== c && !o.done && o.owner === c.owner && o.n < c.n && o.t && same(o, o.t.id, o.s.id))) e.push("Ya está en esta lista con el otro codirector.");
   if (c.credit) w.push(`Dupla (${c.credit}): elegí a ${c.source_director}. Puedes cambiarlo.`);
@@ -287,18 +288,76 @@ function addCands(items, origin, d) {
   }
   drawCands(); drawList();
 }
+// ── Editar una influencia ya guardada ──
+let ed = null;
+const ED = ["source_director", "target_director", "source_movie", "target_movie", "source_movie_id", "target_movie_id", "type", "evidence", "url"];
+function startEdit(id) {
+  const r = rels.find(r => r.id === id);
+  if (!r) return;
+  ed = {edit: id, n: "e", owner: cur.id, sure: true, points: [], flag: "", inferred: [], old: r, msg: ""};
+  for (const f of ED) ed[f] = r[f];
+  drawRels(); $("ce-source_director")?.focus();
+}
+const edChanged = () => ED.some(f => String(ed[f] ?? "").trim() !== String(ed.old[f] ?? "").trim());
+function checkEd() {
+  check(ed);
+  for (const [r, n] of [[ed.t, ed.target_movie], [ed.s, ed.source_movie]]) if (r.state === "many") ed.e.push(`Elige cuál "${n}" es.`);
+  if (ed.url.trim() && !/^https:\/\/\S+$/.test(ed.url.trim())) ed.e.push("El enlace debe partir con https://");
+  const m = ed.evidence.match(/\[inferred: ([^\]]+)\]/);
+  if (m && ![ed.source_movie, ed.target_movie].some(x => x && m[1].includes(x.replace(/\s+\(\d{4}\)$/, "")))) ed.w.push(`El resumen todavía dice "${m[0]}". Bórralo si ya no corresponde.`);
+}
+const pickHtml = (c, r, f) => r.state === "many" ? `<label>¿Cuál "${esc(c[f])}"?<select data-pick="${f}"><option value="">Elegir</option>${r.list.map(m => `<option value="${esc(m.id)}">${esc(`${m.title} (${m.year}), ${m.director}`)}</option>`).join("")}</select></label>` : "";
+const formHtml = c => `<div class="g">${FIELDS.map(([f, l, d]) => `<label>${l}<input id="c${c.n}-${f}" data-f="${f}" list="${d}" value="${esc(c[f])}" autocomplete="off"></label>`).join("")}<label>Tipo<select id="c${c.n}-type" data-f="type"><option value="">Elegir tipo</option>${types.map(t => `<option ${t.type === c.type ? "selected" : ""}>${esc(t.type)}</option>`).join("")}</select></label></div>`;
+const addHtml = c => c.add.map(n => `<button data-add="${esc(n)}">Sumar a ${esc(n)} a tus directores</button>`).join(" ");
+// Los avisos se redibujan solos: así no se pierde el toque en "Guardar cambios" justo después de escribir.
+function edNotes() {
+  checkEd();
+  return `${pickHtml(ed, ed.s, "source_movie")}${pickHtml(ed, ed.t, "target_movie")}${ed.e.map(x => `<p class="err">${esc(x)}</p>`).join("")}${ed.w.map(x => `<p class="warn">${esc(x)}</p>`).join("")}${ed.msg ? `<p class="err">${esc(ed.msg)}</p>` : ""}${ed.add.length ? `<div class="acts">${addHtml(ed)}</div>` : ""}`;
+}
+function edHtml() {
+  return `<div class="cand"><strong>Editar influencia</strong>${formHtml(ed)}
+<label class="wide">Resumen y fuente<textarea id="ce-evidence" data-f="evidence" rows="5">${esc(ed.evidence)}</textarea></label>
+<label class="wide">Enlace de la fuente<input id="ce-url" data-f="url" type="url" inputmode="url" placeholder="https://" value="${esc(ed.url)}" autocomplete="off"></label>
+<div data-notes aria-live="polite">${edNotes()}</div>
+<div class="acts"><button class="main" data-edsave ${ed.busy ? "disabled" : ""}>${ed.busy ? "Guardando…" : "Guardar cambios"}</button><button data-edcancel ${ed.busy ? "disabled" : ""}>Cancelar</button></div></div>`;
+}
+const redrawEd = () => { const el = document.querySelector("[data-ed] [data-notes]"); if (el && ed) el.innerHTML = edNotes() };
+const REL = ["target_director_id", "target_movie_id", "target_movie", "source_director_id", "source_movie_id", "source_movie", "type_id", "evidence", "url"];
+async function saveEd() {
+  const c = ed;
+  if (!c || c.busy) return;
+  if (!edChanged()) { ed = null; return drawRels() }
+  c.msg = ""; checkEd();
+  if (c.e.length) return redrawEd();
+  c.busy = true; drawRels();
+  try {
+    const [old] = await q(`select r.*, coalesce(t.name, '') as type from relations r left join relation_types t on t.id = r.type_id where r.id = ${+c.edit}`), was = c.old;
+    if (!old) throw {msg: "Esa influencia ya no existe. Cancela y recarga la página."};
+    // Si cambió en otra pestaña o dispositivo, no se pisa.
+    if (["source_movie", "target_movie", "source_movie_id", "target_movie_id", "type", "evidence", "url"].some(f => String(old[f] ?? "") !== String(was[f] ?? ""))) throw {msg: "Esta influencia cambió desde que abriste la página. Recarga antes de editarla."};
+    const now = [+byName.get(low(c.target_director)).id, c.t.id, titleOf(c.t, c.target_movie.trim()), +byName.get(low(c.source_director)).id, c.s.id, titleOf(c.s, c.source_movie.trim()), parseInt(normType(c.type)), c.evidence.trim(), c.url.trim()];
+    const put = v => q(`update relations set ${REL.map((f, k) => `${f} = ${lit(v[k])}`).join(", ")} where id = ${+c.edit} returning id`);
+    if (!(await put(now)).length) throw {msg: "Esa influencia ya no existe. Cancela y recarga la página."};
+    if (ed === c) ed = null;
+    toast(`Cambios guardados: ${c.source_director} → ${c.target_director}`, async () => {
+      try { await put(REL.map(f => old[f])); await loadRels(); cands.forEach(check); draw(); drawCands() }
+      catch (e) { say(`No se deshizo: ${why(e)}.`, "err") }
+    });
+    await loadRels().catch(() => say("El cambio se guardó, pero no pude actualizar la lista. Recarga la página.", "warn"));
+  } catch (e) { c.msg = e?.msg || `No pude confirmar el cambio: ${why(e)}. Puedes reintentar.` }
+  c.busy = false; cands.forEach(check); draw(); drawCands();
+}
 const FIELDS = [["source_director", "Influye", "dirs"], ["target_director", "Recibe", "dirs"], ["source_movie", "Película que influye", "movs"], ["target_movie", "Película donde se ve", "movs"]];
 function candHtml(c) {
-  const pick = (r, f) => r.state === "many" ? `<label>¿Cuál "${esc(c[f])}"?<select data-pick="${f}"><option value="">Elegir</option>${r.list.map(m => `<option value="${esc(m.id)}">${esc(`${m.title} (${m.year}), ${m.director}`)}</option>`).join("")}</select></label>` : "";
   const who = `${esc(c.source_director || "¿Quién?")} → ${esc(c.target_director || "¿A quién?")}`;
   const quote = `${c.evidence ? `<p class="quote">${esc(c.evidence)}</p>` : ""}${link(c.url)}`;
   if (c.done) return `<div class="h"><strong>${who}</strong><button data-undo ${c.busy ? "disabled" : ""}>Deshacer</button></div><p>${esc(c.source_movie || "sin película")} → ${esc(c.target_movie || "sin película")}</p><p class="type">${esc(c.type)}</p>${quote}<p class="ok">Influencia guardada.</p>${c.msg ? `<p class="err">${esc(c.msg)}</p>` : ""}`;
   return `<div class="h"><strong>${who}</strong><button data-rm>Quitar</button></div>
 ${quote}
-<div class="g">${FIELDS.map(([f, l, d]) => `<label>${l}<input id="c${c.n}-${f}" data-f="${f}" list="${d}" value="${esc(c[f])}" autocomplete="off"></label>`).join("")}<label>Tipo<select id="c${c.n}-type" data-f="type"><option value="">Elegir tipo</option>${types.map(t => `<option ${t.type === c.type ? "selected" : ""}>${esc(t.type)}</option>`).join("")}</select></label></div>
-${pick(c.s, "source_movie")}${pick(c.t, "target_movie")}
+${formHtml(c)}
+${pickHtml(c, c.s, "source_movie")}${pickHtml(c, c.t, "target_movie")}
 ${c.e.map(x => `<p class="err">${esc(x)}</p>`).join("")}${c.w.map(x => `<p class="warn">${esc(x)}</p>`).join("")}${c.msg ? `<p class="err">${esc(c.msg)}</p>` : ""}
-<div class="acts">${c.add.map(n => `<button data-add="${esc(n)}">Sumar a ${esc(n)} a tus directores</button>`).join(" ")}<button class="main" id="c${c.n}-save" data-save ${c.e.length || c.busy ? "disabled" : ""}>${c.busy ? "Guardando…" : "Guardar influencia"}</button></div>`;
+<div class="acts">${addHtml(c)}<button class="main" id="c${c.n}-save" data-save ${c.e.length || c.busy ? "disabled" : ""}>${c.busy ? "Guardando…" : "Guardar influencia"}</button></div>`;
 }
 function drawCands() {
   $("cands").hidden = !cands.some(mine) && !$("cMsg").textContent;
@@ -321,8 +380,8 @@ function tally() {
   // Una investigación cuesta: la lista sobrevive a una recarga.
   try { localStorage.setItem("cands", JSON.stringify({seq, cands: cands.map(({t, s, e, w, add, busy, msg, ...c}) => c)})) } catch {}
 }
-const candOf = el => cands.find(c => c.n === +el.closest(".cand")?.dataset.n);
-$("cL").addEventListener("change", e => {
+const candOf = el => el.closest("[data-ed]") ? ed : cands.find(c => c.n === +el.closest(".cand")?.dataset.n);
+const onChange = e => {
   const c = candOf(e.target), t = e.target;
   if (!c) return;
   if (t.dataset.pick) c[t.dataset.pick + "_id"] = t.value;
@@ -333,18 +392,20 @@ $("cL").addEventListener("change", e => {
     if (t.dataset.f.startsWith("target")) delete c.target_movie_id;
   }
   // El foco pasa al control siguiente antes de redibujar.
-  setTimeout(() => { if (cands.includes(c)) redrawCand(c) });
-});
-$("cL").addEventListener("focusin", e => {
+  setTimeout(() => { if (c === ed) redrawEd(); else if (cands.includes(c)) redrawCand(c) });
+};
+const onFocus = e => {
   const c = candOf(e.target), f = e.target.dataset.f;
   if (!c || !/movie/.test(f || "")) return;
   const d = low(c[f.replace("movie", "director")]);
   $("movs").innerHTML = d ? movies.filter(m => low(m.director).includes(d)).map(m => `<option value="${esc(titled(m))}">`).join("") : "";
-});
+};
 const titled = m => (titles.get(low(m.title)) || []).length > 1 && m.year ? `${m.title} (${m.year})` : m.title;
-$("cL").addEventListener("click", async e => {
+const onClick = async e => {
   const c = candOf(e.target), b = e.target.closest("button");
   if (!c || !b) return;
+  if ("edsave" in b.dataset) return saveEd();
+  if ("edcancel" in b.dataset) { ed = null; return drawRels() }
   if ("save" in b.dataset) return saveCand(c);
   if ("undo" in b.dataset) return undoCand(c);
   if ("rm" in b.dataset) { cands = cands.filter(x => x !== c); drawCands(); return drawList() }
@@ -355,9 +416,10 @@ $("cL").addEventListener("click", async e => {
       await q(`insert into directors (name) values (${lit(name)}) on conflict (lower(name)) do update set listed = true returning id`);
       await loadDirs(); dirList();
       cands.forEach(check); drawCands(); draw();
-    } catch (x) { b.disabled = false; $("cMsg").textContent = "No se agregó: " + why(x) + "."; $("cMsg").className = "msg err" }
+    } catch (x) { b.disabled = false; const t = "No se agregó: " + why(x) + "."; if (c === ed) { ed.msg = t; redrawEd() } else { $("cMsg").textContent = t; $("cMsg").className = "msg err" } }
   }
-});
+};
+for (const id of ["cL", "inL", "outL"]) { $(id).addEventListener("change", onChange); $(id).addEventListener("focusin", onFocus); $(id).addEventListener("click", onClick) }
 $("drop").onclick = () => { const old = cands.filter(mine); cands = cands.filter(c => !mine(c)); $("cMsg").textContent = ""; drawCands(); drawList(); toast("Lista cerrada", () => { cands = [...old, ...cands].sort((a, b) => a.n - b.n); drawCands(); drawList() }) };
 $("manual").onclick = () => { addCands([{}], "manual", cur); $(`c${seq}-source_director`)?.focus() };
 // Se guarda el título como está en el catálogo, sin el año que a veces agrega Claude.
@@ -678,6 +740,7 @@ $("list").onclick = e => {
 };
 $("dir").addEventListener("click", e => {
   const t = e.target;
+  if (t.dataset.edit) startEdit(t.dataset.edit);
   if (t.dataset.del) remove(t.dataset.del);
   if (t.dataset.open) { const d = byName.get(low(t.dataset.open)); if (d) open(d) }
 });
