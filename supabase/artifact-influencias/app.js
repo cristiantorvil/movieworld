@@ -251,6 +251,12 @@ function check(c) {
   const dup = got({name: c.target_director}).find(r => key(r, r.target_movie_id, r.source_movie_id) === k);
   if (dup) (dup.type === type ? e : w).push(dup.type === type ? "Ya está cargada." : `Ya existe con el tipo "${dup.type || "sin tipo"}".`);
   if (cands.some(o => o !== c && o.owner === c.owner && o.n < c.n && o.t && key(o, o.t.id, o.s.id) === k && normType(o.type) === type)) e.push("Está repetida en esta lista.");
+  // La misma dupla de películas ya cargada con el otro codirector.
+  const same = (r, t, s) => c.t.id && c.s.id && c.t.state === "ok" && c.s.state === "ok" && String(t) === String(c.t.id) && String(s) === String(c.s.id) && (low(r.target_director) !== low(c.target_director) || low(r.source_director) !== low(c.source_director));
+  const twin = rels.find(r => same(r, r.target_movie_id, r.source_movie_id));
+  if (twin) e.push(`Ya está cargada con el otro codirector: ${twin.source_director} → ${twin.target_director}.`);
+  else if (cands.some(o => o !== c && !o.done && o.owner === c.owner && o.n < c.n && o.t && same(o, o.t.id, o.s.id))) e.push("Ya está en esta lista con el otro codirector.");
+  if (c.credit) w.push(`Dupla (${c.credit}): elegí a ${c.source_director}. Puedes cambiarlo.`);
   if (c.origin === "web" && !c.sure) w.push("La fuente no aparece entre los resultados de la búsqueda: revísala.");
   for (const f of c.inferred) w.push(`"${c[f]}" la propuso Claude: la fuente no la declara.`);
   if (c.flag) w.push(`Duda: ${c.flag}`);
@@ -258,6 +264,15 @@ function check(c) {
 }
 const pointsOf = i => (Array.isArray(i.points) ? i.points : i.evidence ? [{text: i.evidence, url: i.url}] : [])
   .map(p => ({text: String(p?.text || "").trim(), source: String(p?.source || "").trim(), url: String(p?.url || "").trim()})).filter(p => p.text || p.source);
+// En las duplas la influencia va a uno solo: el que se está investigando o, entre quienes influyen, el que ya influye a más.
+const splitDuo = n => String(n || "").split(/\s*(?:&|\/|,|\s(?:and|y|e)\s)\s*/).filter(Boolean);
+function pickOne(name, d) {
+  const l = splitDuo(name);
+  if (l.length < 2 || byName.has(low(name))) return name;
+  const known = l.map(n => byName.get(low(n))).filter(Boolean);
+  if (d && known.includes(d)) return d.name;
+  return known.sort((a, b) => gave(b).length - gave(a).length || room(b) - room(a))[0]?.name || l.find(n => n.includes(" ")) || l[0];
+}
 // Cada director tiene su propia lista: las de otros siguen guardadas y vuelven al abrirlos.
 const mine = c => !!cur && (c.owner == null || +c.owner === +cur.id);
 function addCands(items, origin, d) {
@@ -265,7 +280,8 @@ function addCands(items, origin, d) {
     const c = {n: ++seq, owner: d.id, origin, sure: !!i.sure, points: pointsOf(i), flag: String(i.flag || "").trim()};
     c.evidence = c.points.map(p => [p.text, p.source].filter(Boolean).join(" — ")).join("\n"); c.url = c.points.find(p => p.url)?.url || "";
     for (const f of ["target_director", "target_movie", "source_director", "source_movie"]) c[f] = String(i[f] || "").trim();
-    c.target_director ||= d.name; c.type = normType(i.type);
+    c.target_director = pickOne(c.target_director || d.name, d);
+    const one = pickOne(c.source_director); if (one !== c.source_director) { c.credit = c.source_director; c.source_director = one } c.type = normType(i.type);
     c.inferred = ["source_movie", "target_movie"].filter(f => c[f] && Array.isArray(i.inferred) && i.inferred.includes(f));
     cands.push(c); check(c);
   }
@@ -313,6 +329,7 @@ $("cL").addEventListener("change", e => {
   else {
     c[t.dataset.f] = t.value; c.inferred = c.inferred.filter(f => f !== t.dataset.f);
     if (t.dataset.f.startsWith("source")) delete c.source_movie_id;
+    if (t.dataset.f === "source_director" && !splitDuo(c.credit).some(n => low(n) === low(t.value))) c.credit = "";
     if (t.dataset.f.startsWith("target")) delete c.target_movie_id;
   }
   // El foco pasa al control siguiente antes de redibujar.
@@ -375,7 +392,8 @@ const word = t => t.replace(/^\d\s*-\s*/, "").slice(0, 4).toLowerCase();
 const rank = t => HIERARCHY.findIndex(h => word(h) === word(t));
 // Un encabezado es de este director si trae su nombre completo, o solo el apellido cuando no hay otro con ese apellido.
 function sameName(head, name) {
-  const h = plain(head.replace(/\(.*?\)|⚑/g, " ")), n = plain(name);
+  const h = plain(head.replace(/\(.*?\)|⚑/g, " ")), n = plain(name), duo = splitDuo(n);
+  if (duo.length > 1) { const p = splitDuo(h); return p.length === duo.length && duo.every(x => p.some(y => y.split(" ").at(-1) === x.split(" ").at(-1))) }
   return h === n || (h.length > 3 && n.endsWith(" " + h) && [...dirs.values()].filter(d => plain(d.name) === h || plain(d.name).endsWith(" " + h)).length === 1);
 }
 function addTypes(rest, news) {
@@ -392,7 +410,7 @@ function addTypes(rest, news) {
 // Devuelve el texto con los hallazgos dentro del bloque de cada director; quien no tenga bloque recibe uno nuevo. Nunca quita ni mueve líneas.
 function merge(text, l) {
   const seen = plain(text), by = new Map(), fresh = [];
-  for (const c of l) by.set(c.source_director, [...by.get(c.source_director) || [], c]);
+  for (const c of l) { const k = c.credit || c.source_director; by.set(k, [...by.get(k) || [], c]) }
   const lines = isNa(text) || !text.trim() ? [] : text.trimEnd().split("\n");
   const isHead = x => { const m = x.match(HEAD); return m && (TYPES.test(m[6]) || /^\[TIPO/i.test(m[6]) || /(influence|director|movie|reference|rejection|analysis)\b/i.test(m[6])) ? m : null };
   for (const [name, x] of by) {
@@ -464,19 +482,21 @@ $("toText").onclick = saveFindings;
 // ── Claude ──
 // Los criterios están en la base (tablas relation_types y guides), los mismos que usa la web.
 const listOf = (tag, l) => `<${tag}>\n${l.join("\n") || "(none)"}\n</${tag}>`;
+const filmsOf = d => movies.filter(m => (", " + low(m.director) + ",").includes(", " + low(d.name) + ","));
 const context = (d, web) => `<criteria>
 ${guides.influencias || ""}${web ? "\n\n" + (guides.investigar || "") : ""}
 </criteria>
 ${listOf("types", types.map(t => `${t.type.replace(/^\d+-/, "")}: ${t.desc}`))}
-${listOf("subject_filmography", movies.filter(m => (", " + low(m.director) + ",").includes(", " + low(d.name) + ",")).map(m => `${m.title} (${m.year})`))}
-${listOf("already_loaded", got(d).map(r => `${r.source_director} | ${r.source_movie} | ${r.target_movie} | ${r.type.replace(/^\d+-/, "")}`))}`;
+${listOf("subject_filmography", filmsOf(d).map(m => `${m.title} (${m.year})`))}
+${listOf("already_loaded", [...got(d), ...rels.filter(r => low(r.target_director) !== low(d.name) && filmsOf(d).some(m => String(m.id) === String(r.target_movie_id)))].map(r => `${r.source_director} | ${r.source_movie} | ${r.target_movie} | ${r.type.replace(/^\d+-/, "")}`))}`;
 const FORMAT = web => `Answer with a JSON array only, empty if there is nothing, strongest evidence first:
 [{"target_director":"","target_movie":"","source_director":"","source_movie":"","type":"General influence","inferred":[],"flag":"","points":[{"text":"","source":"Outlet year"${web ? `,"url":"https://..."` : ""}}]}]
 - "source_*" is who influences; "target_*" is who receives the influence.
 - "inferred": "target_movie" and/or "source_movie" when you proposed that film and the source does not declare it.
 - "flag": the doubt the user must settle, in Spanish, or "".
 - "points": one per point as defined in the criteria, each a short quote or description in English.${web ? " The url must be the exact page you saw in your search results." : ""}
-- Skip pairs already loaded.`;
+- Co-directed films: if the influencing film has two directors, write both in "source_director" as "A & B"; the page keeps one. In "target_director" give only the director asked about.
+- Skip pairs already loaded, also those loaded on a co-director of the same film.`;
 const extractPrompt = (d, text) => `Extract from the notes the film influences on ${d.name}, applying the criteria. Use only what the notes support, nothing you know from elsewhere, except the films you propose as inferred.
 
 ${FORMAT(false)}
