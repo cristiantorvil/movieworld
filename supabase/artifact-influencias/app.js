@@ -505,11 +505,18 @@ ${context(d)}
 <notes>
 ${text}
 </notes>`;
-// Cuántas buscar: las que faltan para el máximo estimado del director. Con el cupo lleno, una más.
-const goal = d => Math.min(12, Math.max(1, room(d)));
-const askLabel = () => { if (cur) $("research").textContent = room(cur) > 0 ? `Investigar en la web (${room(cur) === 1 ? "falta 1" : room(cur) > goal(cur) ? `${goal(cur)} de ${room(cur)} que faltan` : `faltan ${room(cur)}`})` : "Buscar una más en la web (cupo lleno)" };
-const researchPrompt = (d, text, n = goal(d)) => `Search the web for the directors and films that influenced ${d.name}, film director, applying the criteria. Include only influences backed by a result you actually saw, and only what the notes do not already have.
-This director still needs ${n} more ${n === 1 ? "influence" : "influences"}: look for ${n}, one object each, the best documented first. Follow the source order and stop searching once you have ${n}. If fewer have real backing, return fewer; never pad the list.
+// Cuántas buscar: parte en las que faltan para el máximo estimado, y se puede cambiar aunque el cupo esté lleno.
+const EXTRA = 3;
+let asked = "";
+function askLabel() {
+  if (!cur) return;
+  const left = room(cur), k = cur.id + "|" + left;
+  if (k !== asked) { asked = k; $("howMany").value = left > 0 ? Math.min(12, left) : EXTRA }
+  $("research").textContent = left > 0 ? "Investigar en la web" : "Buscar influencias extra";
+  $("left").textContent = left > 0 ? `Le ${left === 1 ? "falta 1" : `faltan ${left}`} para su máximo estimado.` : "Ya llegó a su máximo estimado. Igual puedes buscar y guardar más.";
+}
+const researchPrompt = (d, text, n) => `Search the web for the directors and films that influenced ${d.name}, film director, applying the criteria. Include only influences backed by a result you actually saw, and only what the notes do not already have.
+Look for ${n} new ${n === 1 ? "influence" : "influences"}, one object each, the best documented first. Follow the source order and stop searching once you have ${n}. If fewer have real backing, return fewer; never pad the list.
 
 ${FORMAT(true)}
 
@@ -533,7 +540,7 @@ async function ask(web) {
   const tick = () => say(`${verb}${d.name}… ${Math.round((Date.now() - t0) / 1000)} s`);
   tick(); const timer = setInterval(tick, 1000);
   try {
-    const r = await sample(web ? researchPrompt(d, text) : extractPrompt(d, text), {signal: ctl.signal, cache: false, ...web ? {webSearch: true} : {}});
+    const r = await sample(web ? researchPrompt(d, text, +$("howMany").value) : extractPrompt(d, text), {signal: ctl.signal, cache: false, ...web ? {webSearch: true} : {}});
     const list = parseList(r.text);
     if (!list) say(r.truncated ? "La respuesta quedó cortada. Prueba con un consolidado más corto." : "La respuesta no vino en el formato esperado. Prueba de nuevo.", "err");
     else if (!list.length) {
@@ -604,7 +611,7 @@ async function start(old) {
   claude.use("sample").then(async s => {
     sample = s; busy(!!ctl);
     if (!s) { $("extract").hidden = true; return }
-    const l = await s.limits().catch(() => null); $("research").hidden = !l?.webSearch;
+    const l = await s.limits().catch(() => null); $("research").hidden = $("many").hidden = !l?.webSearch;
   });
   mcp = await claude.use("mcp");
   if (!mcp) return void ($("sum").textContent = "Falta el permiso para usar Supabase. Recarga la página y acéptalo.");

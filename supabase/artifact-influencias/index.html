@@ -100,6 +100,7 @@ a{color:var(--gold)}
         <h3 id="inT"></h3><div id="inL"></div><details id="outW"><summary id="outT"></summary><div id="outL"></div></details></div>
       <div class="panel"><h3>Consolidado</h3>
         <textarea id="text" aria-label="Consolidado" placeholder="Citas, fuentes y películas de este director"></textarea>
+        <div id="many" hidden><label style="display:flex;align-items:center;gap:8px;margin-top:12px">Cuántas buscar en la web<select id="howMany" style="width:auto;margin:0"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option></select></label><p class="mut" id="left" style="margin:6px 0 0"></p></div>
         <div class="acts"><button id="save">Guardar consolidado</button><button class="main" id="extract">Extraer con Claude</button><button class="main" id="research" hidden>Investigar en la web</button><button id="stop" hidden>Detener</button><button id="manual">Agregar a mano</button></div>
         <p class="msg" id="msg" aria-live="polite"></p>
         <p class="mut">Claude usa los límites de tu plan. Investigar gasta más que extraer. Lo que encuentra al investigar se agrega solo al consolidado, en el bloque de cada director. Si no encuentra nada y está vacío, queda en "n/a".</p></div>
