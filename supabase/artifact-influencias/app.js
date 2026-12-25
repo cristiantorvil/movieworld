@@ -505,18 +505,23 @@ ${context(d)}
 <notes>
 ${text}
 </notes>`;
-// Cuántas buscar: parte en las que faltan para el máximo estimado, y se puede cambiar aunque el cupo esté lleno.
-const EXTRA = 3;
+// Cuántas buscar: dos por cada película vista, con tope de 12 por tanda. Se puede cambiar, también con el cupo lleno.
+const PER_FILM = 2, BATCH = 12;
+const loadedOn = (d, m) => got(d).filter(r => String(r.target_movie_id) === String(m.id)).length;
+// Primero las vistas con menos influencias cargadas: así cada tanda sigue donde quedó la anterior.
+const seenOf = d => filmsOf(d).filter(m => m.seen).sort((a, b) => loadedOn(d, a) - loadedOn(d, b) || b.rating - a.rating);
 let asked = "";
 function askLabel() {
   if (!cur) return;
-  const left = room(cur), k = cur.id + "|" + left;
-  if (k !== asked) { asked = k; $("howMany").value = left > 0 ? Math.min(12, left) : EXTRA }
+  const left = room(cur), seen = seenOf(cur).length, want = Math.max(1, seen) * PER_FILM;
+  if (asked !== cur.id) { asked = cur.id; $("howMany").value = Math.min(BATCH, want) }
   $("research").textContent = left > 0 ? "Investigar en la web" : "Buscar influencias extra";
-  $("left").textContent = left > 0 ? `Le ${left === 1 ? "falta 1" : `faltan ${left}`} para su máximo estimado.` : "Ya llegó a su máximo estimado. Igual puedes buscar y guardar más.";
+  $("left").textContent = `${seen ? `Dos por cada película vista (${seen})${want > BATCH ? `, en tandas de ${BATCH}` : ""}.` : "No has visto películas suyas: parte en dos."} ${left > 0 ? `Le ${left === 1 ? "falta 1" : `faltan ${left}`} para su máximo estimado.` : "Ya llegó a su máximo estimado, pero puedes guardar más."}`;
 }
 const researchPrompt = (d, text, n) => `Search the web for the directors and films that influenced ${d.name}, film director, applying the criteria. Include only influences backed by a result you actually saw, and only what the notes do not already have.
 Look for ${n} new ${n === 1 ? "influence" : "influences"}, one object each, the best documented first. Follow the source order and stop searching once you have ${n}. If fewer have real backing, return fewer; never pad the list.
+${seenOf(d).length ? `Aim for ${PER_FILM} per film as "target_movie", taking these films in order. Do not tie an influence to a film just to fill that number: if the source declares another film of the filmography, use that one.
+${listOf("films_to_cover", seenOf(d).map(m => `${m.title} (${m.year}): ${loadedOn(d, m)} loaded`))}` : ""}
 
 ${FORMAT(true)}
 
@@ -619,7 +624,7 @@ async function start(old) {
   try {
     let g;
     [, , movies, types, g] = await Promise.all([loadDirs(), loadRels(),
-      q("select id, title, year, coalesce(director, '') as director from movies"),
+      q("select id, title, year, coalesce(director, '') as director, rating is not null as seen, coalesce(rating, 0)::float8 as rating from movies"),
       q(`select name as type, coalesce(description, '') as "desc" from relation_types order by id`),
       q("select id, body from guides")]);
     guides = Object.fromEntries(g.map(x => [x.id, x.body]));
