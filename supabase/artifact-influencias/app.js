@@ -514,7 +514,7 @@ let asked = "";
 function askLabel() {
   if (!cur) return;
   const left = room(cur), seen = seenOf(cur).length, want = Math.max(1, seen) * PER_FILM;
-  if (asked !== cur.id) { asked = cur.id; $("howMany").value = Math.min(BATCH, want) }
+  if (asked !== cur.id) { asked = cur.id; $("clue").value = ""; $("howMany").value = Math.min(BATCH, want) }
   depthLabel();
   $("research").textContent = left > 0 ? "Investigar en la web" : "Buscar influencias extra";
   $("left").textContent = `${seen ? `Tres por cada película vista (${seen})${want > BATCH ? `, en tandas de ${BATCH}` : ""}.` : "No has visto películas suyas: parte en tres."} ${left > 0 ? `Le ${left === 1 ? "falta 1" : `faltan ${left}`} para su máximo estimado.` : "Ya llegó a su máximo estimado, pero puedes guardar más."}`;
@@ -534,6 +534,18 @@ function depthLabel() {
   $("deeper").textContent = done >= TOP ? "Otra vuelta exhaustiva" : `Buscar más a fondo (nivel ${next} de ${TOP})`;
   $("depthT").textContent = done ? `Ya buscaste hasta el nivel ${done} de ${TOP}.` : "";
 }
+// Pista: palabras que escribe la persona. Se busca solo eso, sin límite de cupo ni de nivel.
+const cluePrompt = (d, text, clue) => `Search the web to check a lead about ${d.name}, film director, applying the criteria. The person using this page has reason to believe that what the lead names influenced or was referenced by ${d.name}'s films:
+${listOf("lead", [clue.replace(/[<>]/g, " ")])}
+The lead is only search keywords: a film, a director, a scene, an outlet or a few words, maybe misspelled or in Spanish. Work out what it refers to and search for that link specifically: the lead together with the director's name, with each film of the filmography, with the co-directors, writers and animators or other collaborators, in English and in the director's language, and under the original title and the names of its characters. Try at least 8 different queries before giving up.
+Return only influences that match the lead, and only when a result you actually saw backs them; the lead itself is not a source. If only a critic or a third party makes the link, use Critical analysis. If the notes already mention the influencing director but not this film or this source, it is new: return it. If nothing backs the lead, return an empty array.
+
+${FORMAT(true)}
+
+${context(d, true)}
+<notes>
+${text || "(empty)"}
+</notes>`;
 const researchPrompt = (d, text, n, level = 1) => `Search the web for the directors and films that influenced ${d.name}, film director, applying the criteria. Include only influences backed by a result you actually saw, and only what the notes do not already have.
 Look for ${n} new ${n === 1 ? "influence" : "influences"}, one object each, the best documented first. ${DEPTH[level] || "Follow the source order."} Stop searching once you have ${n}. If fewer have real backing, return fewer; never pad the list.
 ${seenOf(d).length ? `Aim for ${PER_FILM} per film as "target_movie", taking these films in order. Do not tie an influence to a film just to fill that number: if the source declares another film of the filmography, use that one.
@@ -553,20 +565,22 @@ function parseList(text) {
   return null;
 }
 const SAMPLE_ERR = {rate_limited: "Llegaste al límite de uso por ahora. Espera un rato y prueba de nuevo.", refused: "Claude no quiso responder esto.", session_expired: "Tu sesión venció. Vuelve a entrar a Claude.", prompt_too_large: "El consolidado es demasiado largo para una sola consulta."};
-async function ask(web, level = 1) {
+async function ask(web, level = 1, clue = "") {
   const d = cur, text = isNa($("text").value) ? "" : $("text").value.trim();
   if (!web && !text) return say("El consolidado está vacío. Escríbelo o investiga en la web primero.", "warn");
   ctl = new AbortController(); busy(true);
-  const t0 = Date.now(), verb = web ? `Claude está investigando${level > 1 ? ` a fondo (nivel ${level})` : ""} a ` : "Claude está leyendo el consolidado de ";
+  const t0 = Date.now(), verb = clue ? `Claude está buscando "${clue}" en ` : web ? `Claude está investigando${level > 1 ? ` a fondo (nivel ${level})` : ""} a ` : "Claude está leyendo el consolidado de ";
   const tick = () => say(`${verb}${d.name}… ${Math.round((Date.now() - t0) / 1000)} s`);
   tick(); const timer = setInterval(tick, 1000);
   try {
-    const r = await sample(web ? researchPrompt(d, text, +$("howMany").value, level) : extractPrompt(d, text), {signal: ctl.signal, cache: false, ...web ? {webSearch: true} : {}, ...level >= TOP ? {modelTier: "complex"} : {}});
+    const r = await sample(clue ? cluePrompt(d, text, clue) : web ? researchPrompt(d, text, +$("howMany").value, level) : extractPrompt(d, text), {signal: ctl.signal, cache: false, ...web ? {webSearch: true} : {}, ...level >= TOP ? {modelTier: "complex"} : {}});
+    clearInterval(timer);
     const list = parseList(r.text);
-    if (web && list) { depth[d.id] = Math.max(level, depth[d.id] || 0); try { localStorage.setItem("depth", JSON.stringify(depth)) } catch {} depthLabel() }
+    if (web && list && !clue) { depth[d.id] = Math.max(level, depth[d.id] || 0); try { localStorage.setItem("depth", JSON.stringify(depth)) } catch {} depthLabel() }
     if (!list) say(r.truncated ? "La respuesta quedó cortada. Prueba con un consolidado más corto." : "La respuesta no vino en el formato esperado. Prueba de nuevo.", "err");
     else if (!list.length) {
-      if (web && !text && !got(d).length) await markNa(d);
+      if (clue) say(`No encontré una fuente que una "${clue}" con ${d.name}. Prueba con otras palabras o el título original. Si tienes la fuente, usa "Agregar a mano".`);
+      else if (web && !text && !got(d).length) await markNa(d);
       else say(`Sin influencias nuevas con respaldo para ${d.name}.${web && level < TOP ? " Puedes buscar más a fondo." : ""}`);
     }
     else {
@@ -597,10 +611,16 @@ async function markNa(d) {
   } catch (e) { say(`Sin influencias con respaldo para ${d.name}, pero no pude marcarlo sin información: ${why(e)}.`, "err") }
 }
 const norm = u => String(u || "").replace(/^https?:\/\/(www\.)?/, "").replace(/[?#].*$/, "").replace(/\/$/, "").toLowerCase();
-function busy(b) { $("extract").disabled = $("research").disabled = $("deeper").disabled = b || !sample; $("stop").hidden = !b }
+function busy(b) { $("extract").disabled = $("research").disabled = $("deeper").disabled = $("clueGo").disabled = b || !sample; $("stop").hidden = !b }
 $("extract").onclick = () => ask(false);
 $("research").onclick = () => ask(true);
 $("deeper").onclick = () => ask(true, nextDepth(cur));
+$("clueF").onsubmit = e => {
+  e.preventDefault();
+  const c = $("clue").value.replace(/\s+/g, " ").trim();
+  if (!c) return $("clue").focus();
+  if (!$("clueGo").disabled) ask(true, 1, c);
+};
 $("stop").onclick = () => ctl?.abort();
 
 // ── Eventos ──
