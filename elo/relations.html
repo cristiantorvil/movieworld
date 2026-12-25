@@ -182,15 +182,16 @@
     </header>
 
     <div class="section">
-      <h2>Director</h2>
+      <h2>Buscar un director</h2>
       <div class="row">
         <div class="grow">
           <label for="dirInput">Nombre</label>
-          <input type="text" id="dirInput" list="dirList" placeholder="Ej. Aki Kaurismäki" autocomplete="off" />
+          <input type="text" id="dirInput" placeholder="Escribe su nombre o apellido" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" />
           <datalist id="dirList"></datalist>
         </div>
         <button class="btn gold" id="loadBtn">Abrir</button>
       </div>
+      <div class="ex-list" id="dirHits" aria-live="polite" style="margin-top:8px"></div>
       <p class="status" id="dirStatus"></p>
     </div>
 
@@ -220,7 +221,7 @@
           </select>
         </div>
         <div>
-          <label for="fText">Nombre o movimiento</label>
+          <label for="fText">Movimiento</label>
           <input type="text" id="fText" placeholder="Ej. New Wave" autocomplete="off" />
         </div>
         <div>
@@ -638,9 +639,46 @@ import {
     });
   }
 
-  $("loadBtn").onclick = function () { loadDirector($("dirInput").value); };
+  // Buscador: mira a todos los directores, sin importar los filtros de abajo.
+  function findDirs(text) {
+    var w = plain(text).split(/\s+/).filter(Boolean);
+    if (!w.length) return [];
+    function rank(n) {
+      return n === w.join(" ") ? 0 : n.split(/[\s-]+/).pop().indexOf(w[0]) === 0 ? 1 : n.indexOf(w[0]) === 0 ? 2 : (" " + n).indexOf(" " + w[0]) >= 0 ? 3 : 4;
+    }
+    return directors.map(function (d) { return { d: d, n: plain(d.name) }; })
+      .filter(function (x) { return w.every(function (t) { return x.n.indexOf(t) >= 0; }); })
+      .sort(function (a, b) { return rank(a.n) - rank(b.n) || b.d.max - a.d.max || a.n.localeCompare(b.n); })
+      .map(function (x) { return x.d; });
+  }
+  function openFound(name) {
+    $("dirInput").value = name;
+    $("dirHits").innerHTML = "";
+    $("dirInput").blur();
+    var p = loadDirector(name);
+    if (p) p.then(function () {
+      if (current && plain(current.director) === plain(name)) $("dirPanel").scrollIntoView({ behavior: "smooth" });
+    });
+  }
+  function drawHits() {
+    var t = $("dirInput").value.trim(), l = findDirs(t);
+    $("dirHits").innerHTML = !t || !directors.length ? "" : l.slice(0, 8).map(function (d) {
+      return '<button type="button" class="ex-item" data-name="' + esc(d.name) + '"><span class="txt"><strong>' + esc(d.name) + '</strong><br><span class="m">' +
+        esc([d.years[0] || "sin año", d.in + " recibidas"].join(" · ")) + "</span></span>" + (d.hasDetail ? '<span class="pill" title="Tiene consolidado">📝</span>' : "") + "</button>";
+    }).join("") + (l.length > 8 ? '<span class="m" style="font-size:13px;color:var(--muted)">Hay ' + (l.length - 8) + " más. Escribe algo más para acotar.</span>" : l.length ? "" : '<span style="font-size:13px;color:var(--muted)">No hay ningún director con ese nombre en tu lista.</span>');
+  }
+  function openTyped() {
+    var l = findDirs($("dirInput").value);
+    openFound(l.length ? l[0].name : $("dirInput").value);
+  }
+  $("dirInput").addEventListener("input", drawHits);
+  $("dirHits").onclick = function (e) {
+    var b = e.target.closest("[data-name]");
+    if (b) openFound(b.getAttribute("data-name"));
+  };
+  $("loadBtn").onclick = openTyped;
   $("dirInput").addEventListener("keydown", function (e) {
-    if (e.key === "Enter") loadDirector($("dirInput").value);
+    if (e.key === "Enter") openTyped();
   });
 
   $("addDirBtn").onclick = function () {
