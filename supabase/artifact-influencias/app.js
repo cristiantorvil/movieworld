@@ -515,11 +515,27 @@ function askLabel() {
   if (!cur) return;
   const left = room(cur), seen = seenOf(cur).length, want = Math.max(1, seen) * PER_FILM;
   if (asked !== cur.id) { asked = cur.id; $("howMany").value = Math.min(BATCH, want) }
+  depthLabel();
   $("research").textContent = left > 0 ? "Investigar en la web" : "Buscar influencias extra";
   $("left").textContent = `${seen ? `Tres por cada película vista (${seen})${want > BATCH ? `, en tandas de ${BATCH}` : ""}.` : "No has visto películas suyas: parte en tres."} ${left > 0 ? `Le ${left === 1 ? "falta 1" : `faltan ${left}`} para su máximo estimado.` : "Ya llegó a su máximo estimado, pero puedes guardar más."}`;
 }
-const researchPrompt = (d, text, n) => `Search the web for the directors and films that influenced ${d.name}, film director, applying the criteria. Include only influences backed by a result you actually saw, and only what the notes do not already have.
-Look for ${n} new ${n === 1 ? "influence" : "influences"}, one object each, the best documented first. Follow the source order and stop searching once you have ${n}. If fewer have real backing, return fewer; never pad the list.
+// Profundidad: el nivel 1 es la búsqueda normal; cada toque de "Buscar más a fondo" sube uno y no repite lo ya anotado.
+const DEPTH = {
+  2: `This is a second, deeper pass: the obvious sources were already searched. Spend the effort on sources 10 to 17 of the list, on press in the director's own language, and on one search per film of the filmography (its title with "influences", "inspired by", "references", "interview"). Try at least 10 different queries before giving up.`,
+  3: `This is an exhaustive pass: the usual sources and press were already searched. Look where the earlier passes did not: collaborators (cinematographer, editor, writers, composer, actors, producers), press notes, commentaries, podcasts and Q&A transcripts, festival catalogues, books and theses, local and older press, the director's short films and early career, other languages, and critics who name a specific film (as Critical analysis). Search film by film. Try at least 20 different queries before giving up.`,
+};
+const TOP = 3;
+let depth = {};
+try { depth = JSON.parse(localStorage.getItem("depth") || "{}") || {} } catch {}
+const nextDepth = d => Math.min(TOP, (depth[d.id] || 1) + 1);
+function depthLabel() {
+  if (!cur) return;
+  const done = depth[cur.id] || 0, next = nextDepth(cur);
+  $("deeper").textContent = done >= TOP ? "Otra vuelta exhaustiva" : `Buscar más a fondo (nivel ${next} de ${TOP})`;
+  $("depthT").textContent = done ? `Ya buscaste hasta el nivel ${done} de ${TOP}.` : "";
+}
+const researchPrompt = (d, text, n, level = 1) => `Search the web for the directors and films that influenced ${d.name}, film director, applying the criteria. Include only influences backed by a result you actually saw, and only what the notes do not already have.
+Look for ${n} new ${n === 1 ? "influence" : "influences"}, one object each, the best documented first. ${DEPTH[level] || "Follow the source order."} Stop searching once you have ${n}. If fewer have real backing, return fewer; never pad the list.
 ${seenOf(d).length ? `Aim for ${PER_FILM} per film as "target_movie", taking these films in order. Do not tie an influence to a film just to fill that number: if the source declares another film of the filmography, use that one.
 ${listOf("films_to_cover", seenOf(d).map(m => `${m.title} (${m.year}): ${loadedOn(d, m)} loaded`))}` : ""}
 
@@ -537,20 +553,21 @@ function parseList(text) {
   return null;
 }
 const SAMPLE_ERR = {rate_limited: "Llegaste al límite de uso por ahora. Espera un rato y prueba de nuevo.", refused: "Claude no quiso responder esto.", session_expired: "Tu sesión venció. Vuelve a entrar a Claude.", prompt_too_large: "El consolidado es demasiado largo para una sola consulta."};
-async function ask(web) {
+async function ask(web, level = 1) {
   const d = cur, text = isNa($("text").value) ? "" : $("text").value.trim();
   if (!web && !text) return say("El consolidado está vacío. Escríbelo o investiga en la web primero.", "warn");
   ctl = new AbortController(); busy(true);
-  const t0 = Date.now(), verb = web ? "Claude está investigando a " : "Claude está leyendo el consolidado de ";
+  const t0 = Date.now(), verb = web ? `Claude está investigando${level > 1 ? ` a fondo (nivel ${level})` : ""} a ` : "Claude está leyendo el consolidado de ";
   const tick = () => say(`${verb}${d.name}… ${Math.round((Date.now() - t0) / 1000)} s`);
   tick(); const timer = setInterval(tick, 1000);
   try {
-    const r = await sample(web ? researchPrompt(d, text, +$("howMany").value) : extractPrompt(d, text), {signal: ctl.signal, cache: false, ...web ? {webSearch: true} : {}});
+    const r = await sample(web ? researchPrompt(d, text, +$("howMany").value, level) : extractPrompt(d, text), {signal: ctl.signal, cache: false, ...web ? {webSearch: true} : {}, ...level >= TOP ? {modelTier: "complex"} : {}});
     const list = parseList(r.text);
+    if (web && list) { depth[d.id] = Math.max(level, depth[d.id] || 0); try { localStorage.setItem("depth", JSON.stringify(depth)) } catch {} depthLabel() }
     if (!list) say(r.truncated ? "La respuesta quedó cortada. Prueba con un consolidado más corto." : "La respuesta no vino en el formato esperado. Prueba de nuevo.", "err");
     else if (!list.length) {
       if (web && !text && !got(d).length) await markNa(d);
-      else say(`Sin influencias nuevas con respaldo para ${d.name}.`);
+      else say(`Sin influencias nuevas con respaldo para ${d.name}.${web && level < TOP ? " Puedes buscar más a fondo." : ""}`);
     }
     else {
       const urls = new Set((r.sources || []).map(s => norm(s.url)));
@@ -576,13 +593,14 @@ async function markNa(d) {
     d.nd = true; has[d.id] = false;
     if (cur === d) { saved = "n/a"; if (!$("text").value.trim()) $("text").value = "n/a"; keepDraft() }
     drawList();
-    say(`Claude no encontró influencias con respaldo para ${d.name}. Guardé "n/a" (sin información) en su consolidado.`, "ok");
+    say(`Claude no encontró influencias con respaldo para ${d.name}. Guardé "n/a" (sin información) en su consolidado.${(depth[d.id] || 1) < TOP ? " Todavía puedes buscar más a fondo: si aparece algo, lo reemplaza." : ""}`, "ok");
   } catch (e) { say(`Sin influencias con respaldo para ${d.name}, pero no pude marcarlo sin información: ${why(e)}.`, "err") }
 }
 const norm = u => String(u || "").replace(/^https?:\/\/(www\.)?/, "").replace(/[?#].*$/, "").replace(/\/$/, "").toLowerCase();
-function busy(b) { $("extract").disabled = $("research").disabled = b || !sample; $("stop").hidden = !b }
+function busy(b) { $("extract").disabled = $("research").disabled = $("deeper").disabled = b || !sample; $("stop").hidden = !b }
 $("extract").onclick = () => ask(false);
 $("research").onclick = () => ask(true);
+$("deeper").onclick = () => ask(true, nextDepth(cur));
 $("stop").onclick = () => ctl?.abort();
 
 // ── Eventos ──
@@ -616,7 +634,7 @@ async function start(old) {
   claude.use("sample").then(async s => {
     sample = s; busy(!!ctl);
     if (!s) { $("extract").hidden = true; return }
-    const l = await s.limits().catch(() => null); $("research").hidden = $("many").hidden = !l?.webSearch;
+    const l = await s.limits().catch(() => null); $("research").hidden = $("deeper").hidden = $("many").hidden = !l?.webSearch;
   });
   mcp = await claude.use("mcp");
   if (!mcp) return void ($("sum").textContent = "Falta el permiso para usar Supabase. Recarga la página y acéptalo.");
