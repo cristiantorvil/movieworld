@@ -133,6 +133,10 @@
   .cand-top { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
   .cand-top input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--gold); }
   .cand-top .title { flex: 1; font-size: 13px; color: var(--muted); }
+  .rel-item .btns { display: flex; gap: 6px; }
+  .rel-item .ev { margin-top: 4px; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; }
+  .rel-item.edit { display: block; }
+  .rel-item.edit textarea { width: 100%; margin-top: 4px; }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .grid2 input, .grid2 select { padding: 8px 10px; font-size: 13px; }
   .msgs { font-size: 12px; margin-top: 8px; line-height: 1.5; }
@@ -544,7 +548,9 @@ import {
   function relLine(r, side) {
     var other = side === "target" ? r.source_director : r.target_director;
     var arrow = esc(r.source_movie || "—") + ' <span class="m">→</span> ' + esc(r.target_movie || "—");
-    return '<span class="txt"><strong>' + esc(other) + "</strong><br>" + arrow + "</span>" +
+    return '<span class="txt"><strong>' + esc(other) + "</strong><br>" + arrow +
+      (r.evidence ? '<div class="ev">' + esc(r.evidence) + "</div>" : "") +
+      (/^https:\/\//.test(r.url || "") ? '<a href="' + esc(r.url) + '" target="_blank" rel="noopener">' + esc(r.url.slice(8).split("/")[0]) + "</a>" : "") + "</span>" +
       '<span class="type-badge">' + esc(typeLabel(r.type)) + "</span>";
   }
 
@@ -563,9 +569,55 @@ import {
       del.textContent = "🗑";
       del.title = "Borrar esta influencia";
       del.onclick = function () { deleteRelation(r, del); };
-      div.appendChild(del);
+      var edit = document.createElement("button");
+      edit.className = "btn small";
+      edit.textContent = "Editar";
+      edit.onclick = function () { editRelation(r, div, function () { renderRelList(el, list, side); }); };
+      var btns = document.createElement("div");
+      btns.className = "btns";
+      btns.appendChild(edit);
+      btns.appendChild(del);
+      div.appendChild(btns);
       el.appendChild(div);
     });
+  }
+
+  function editRelation(r, div, close) {
+    function inp(label, f, list) {
+      return "<div><label>" + label + '</label><input type="text"' + (list ? ' list="' + list + '"' : "") + ' data-e="' + f + '" autocomplete="off" value="' + esc(r[f]) + '" /></div>';
+    }
+    div.className = "rel-item edit";
+    div.innerHTML = '<div class="grid2">' + inp("Influye", "source_director", "dirList") + inp("Recibe", "target_director", "dirList") +
+      inp("Película que influye", "source_movie", "movieList") + inp("Película donde se ve", "target_movie", "movieList") +
+      '<div style="grid-column:1/-1;"><label>Tipo</label><select data-e="type"><option value="">— tipo —</option>' + meta.types.map(function (t) {
+        return "<option" + (t.type === r.type ? " selected" : "") + ">" + esc(t.type) + "</option>";
+      }).join("") + '</select></div><div style="grid-column:1/-1;"><label>Resumen y fuente</label><textarea rows="4" data-e="evidence">' + esc(r.evidence) +
+      '</textarea></div><div style="grid-column:1/-1;">' + inp("Enlace de la fuente", "url") + "</div></div>" +
+      '<div class="row" style="margin-top:8px;"><button class="btn gold" data-ok>Guardar cambios</button><button class="btn ghost" data-no>Cancelar</button></div><p class="status" aria-live="polite"></p>';
+    var st = div.querySelector(".status"), ok = div.querySelector("[data-ok]"), no = div.querySelector("[data-no]");
+    function val(f) { return div.querySelector('[data-e="' + f + '"]').value.trim(); }
+    ["source", "target"].forEach(function (s) {
+      div.querySelector('[data-e="' + s + '_movie"]').onfocus = function () { fillMovieList(val(s + "_director")); };
+    });
+    no.onclick = close;
+    ok.onclick = function () {
+      var item = { row: r.row, was: r };
+      ["source_director", "target_director", "source_movie", "target_movie", "type", "evidence", "url"].forEach(function (f) { item[f] = val(f); });
+      // Si no se tocó la película, sigue siendo la misma aunque el título se repita.
+      ["source", "target"].forEach(function (s) {
+        if (item[s + "_movie"] === r[s + "_movie"] && item[s + "_director"] === r[s + "_director"]) item[s + "_movie_id"] = r[s + "_movie_id"];
+      });
+      ok.disabled = no.disabled = true;
+      setStatus(st, "Guardando…");
+      post({ type: "updateRelation", item: item }).then(function (d) {
+        if (d.ok) return refreshCurrent().then(function () { if (div.isConnected) { r = Object.assign(r, item); close(); } });
+        ok.disabled = no.disabled = false;
+        setStatus(st, "No se guardó: " + d.error + ".", "err");
+      }).catch(function () {
+        ok.disabled = no.disabled = false;
+        setStatus(st, "No se pudo confirmar el cambio. Puedes reintentar.", "err");
+      });
+    };
   }
 
   function renderMovies() {
@@ -746,6 +798,7 @@ import {
       btn.disabled = false;
       var res = d.ok && d.results && d.results[0];
       if (!res || !res.ok) { setStatus($("detailStatus"), "Error: " + ((res && res.error) || d.error), "err"); return; }
+      if (res.detail != null && res.detail !== $("detail").value) $("detail").value = res.detail; // vuelve ordenado por citas
       current.detail = $("detail").value;
       syncExplorer();
       setStatus($("detailStatus"), "Consolidado guardado ✓", "ok");

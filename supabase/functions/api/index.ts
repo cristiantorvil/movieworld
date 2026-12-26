@@ -72,6 +72,7 @@ async function post(d: any, allowCreate: boolean): Promise<unknown> {
     case "importSerializd": return { ok: true, done: true, offset: 0, total: 0, created: [], errors: [] }; // ya se importaron
     case "checkRelations": return relations.check(items);
     case "addRelations": return relations.add(items);
+    case "updateRelation": return relations.update(d.item);
     case "deleteRelations": return relations.remove(items);
     case "setDirectorFields": return relations.setDirectorFields(items);
     case "addDirectors": return relations.addDirectors(items);

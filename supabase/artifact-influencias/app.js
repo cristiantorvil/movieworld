@@ -118,7 +118,8 @@ function draw() {
 
 // ── Director abierto ──
 function relRow(r, other) {
-  return `<div class="rel"><div><button class="link" data-open="${esc(other)}">${esc(other)}</button><p>${esc(r.source_movie || "sin película")} → ${esc(r.target_movie || "sin película")}</p><p class="type">${esc(r.type || "sin tipo")}</p>${r.evidence ? `<p class="mut">${esc(r.evidence)}</p>` : ""}${link(r.url)}</div><button data-del="${esc(r.id)}">Borrar</button></div>`;
+  if (ed && ed.edit === r.id) return `<div class="rel edit" data-ed>${edHtml()}</div>`;
+  return `<div class="rel"><div><button class="link" data-open="${esc(other)}">${esc(other)}</button><p>${esc(r.source_movie || "sin película")} → ${esc(r.target_movie || "sin película")}</p><p class="type">${esc(r.type || "sin tipo")}</p>${r.evidence ? `<p class="mut">${esc(r.evidence)}</p>` : ""}${link(r.url)}</div><div class="two"><button data-edit="${esc(r.id)}">Editar</button><button data-del="${esc(r.id)}">Borrar</button></div></div>`;
 }
 const link = u => /^https:\/\//.test(u || "") ? `<p><a href="${esc(u)}" target="_blank" rel="noopener">${esc(u.slice(8).split("/")[0])}</a></p>` : "";
 function drawRels() {
@@ -176,10 +177,11 @@ async function saveText() {
   let ok = false;
   try {
     const na = isNa(v);
-    const r = await q(`update directors set detail = ${na || !v.trim() ? "null" : lit(v)}, detail_unavailable = ${na} where id = ${+d.id} returning id`);
+    const r = await q(`update directors set detail = ${na || !v.trim() ? "null" : `ordenar_consolidado(${lit(v)})`}, detail_unavailable = ${na} where id = ${+d.id} returning id, detail`);
     if (!r.length) throw {code: "sql"};
     has[d.id] = !na && !!v.trim(); d.nd = na; ok = true;
-    if ($("text").value === v && cur === d) { saved = v; keepDraft(); say("Consolidado guardado.", "ok") }
+    const now = na ? v : r[0].detail || "";
+    if ($("text").value === v && cur === d) { $("text").value = saved = now; keepDraft(); say(now === v ? "Consolidado guardado." : "Consolidado guardado. Ordené a los directores por cantidad de citas.", "ok") }
     else if (drafts[d.id] === v) { delete drafts[d.id]; try { localStorage.setItem("drafts", JSON.stringify(drafts)) } catch {} }
   } catch (e) { say("No se guardó: " + why(e) + ".", "err") }
   $("save").disabled = $("toText").disabled = false;
@@ -248,12 +250,12 @@ function check(c) {
     if (r.state === "many") w.push(`"${n}" se repite: elige cuál es.`);
   }
   const k = key(c, c.t.id, c.s.id), type = normType(c.type);
-  const dup = got({name: c.target_director}).find(r => key(r, r.target_movie_id, r.source_movie_id) === k);
+  const dup = got({name: c.target_director}).find(r => r.id !== c.edit && key(r, r.target_movie_id, r.source_movie_id) === k);
   if (dup) (dup.type === type ? e : w).push(dup.type === type ? "Ya está cargada." : `Ya existe con el tipo "${dup.type || "sin tipo"}".`);
   if (cands.some(o => o !== c && o.owner === c.owner && o.n < c.n && o.t && key(o, o.t.id, o.s.id) === k && normType(o.type) === type)) e.push("Está repetida en esta lista.");
   // La misma dupla de películas ya cargada con el otro codirector.
   const same = (r, t, s) => c.t.id && c.s.id && c.t.state === "ok" && c.s.state === "ok" && String(t) === String(c.t.id) && String(s) === String(c.s.id) && (low(r.target_director) !== low(c.target_director) || low(r.source_director) !== low(c.source_director));
-  const twin = rels.find(r => same(r, r.target_movie_id, r.source_movie_id));
+  const twin = rels.find(r => r.id !== c.edit && same(r, r.target_movie_id, r.source_movie_id));
   if (twin) e.push(`Ya está cargada con el otro codirector: ${twin.source_director} → ${twin.target_director}.`);
   else if (cands.some(o => o !== c && !o.done && o.owner === c.owner && o.n < c.n && o.t && same(o, o.t.id, o.s.id))) e.push("Ya está en esta lista con el otro codirector.");
   if (c.credit) w.push(`Dupla (${c.credit}): elegí a ${c.source_director}. Puedes cambiarlo.`);
@@ -287,18 +289,76 @@ function addCands(items, origin, d) {
   }
   drawCands(); drawList();
 }
+// ── Editar una influencia ya guardada ──
+let ed = null;
+const ED = ["source_director", "target_director", "source_movie", "target_movie", "source_movie_id", "target_movie_id", "type", "evidence", "url"];
+function startEdit(id) {
+  const r = rels.find(r => r.id === id);
+  if (!r) return;
+  ed = {edit: id, n: "e", owner: cur.id, sure: true, points: [], flag: "", inferred: [], old: r, msg: ""};
+  for (const f of ED) ed[f] = r[f];
+  drawRels(); $("ce-source_director")?.focus();
+}
+const edChanged = () => ED.some(f => String(ed[f] ?? "").trim() !== String(ed.old[f] ?? "").trim());
+function checkEd() {
+  check(ed);
+  for (const [r, n] of [[ed.t, ed.target_movie], [ed.s, ed.source_movie]]) if (r.state === "many") ed.e.push(`Elige cuál "${n}" es.`);
+  if (ed.url.trim() && !/^https:\/\/\S+$/.test(ed.url.trim())) ed.e.push("El enlace debe partir con https://");
+  const m = ed.evidence.match(/\[inferred: ([^\]]+)\]/);
+  if (m && ![ed.source_movie, ed.target_movie].some(x => x && m[1].includes(x.replace(/\s+\(\d{4}\)$/, "")))) ed.w.push(`El resumen todavía dice "${m[0]}". Bórralo si ya no corresponde.`);
+}
+const pickHtml = (c, r, f) => r.state === "many" ? `<label>¿Cuál "${esc(c[f])}"?<select data-pick="${f}"><option value="">Elegir</option>${r.list.map(m => `<option value="${esc(m.id)}">${esc(`${m.title} (${m.year}), ${m.director}`)}</option>`).join("")}</select></label>` : "";
+const formHtml = c => `<div class="g">${FIELDS.map(([f, l, d]) => `<label>${l}<input id="c${c.n}-${f}" data-f="${f}" list="${d}" value="${esc(c[f])}" autocomplete="off"></label>`).join("")}<label>Tipo<select id="c${c.n}-type" data-f="type"><option value="">Elegir tipo</option>${types.map(t => `<option ${t.type === c.type ? "selected" : ""}>${esc(t.type)}</option>`).join("")}</select></label></div>`;
+const addHtml = c => c.add.map(n => `<button data-add="${esc(n)}">Sumar a ${esc(n)} a tus directores</button>`).join(" ");
+// Los avisos se redibujan solos: así no se pierde el toque en "Guardar cambios" justo después de escribir.
+function edNotes() {
+  checkEd();
+  return `${pickHtml(ed, ed.s, "source_movie")}${pickHtml(ed, ed.t, "target_movie")}${ed.e.map(x => `<p class="err">${esc(x)}</p>`).join("")}${ed.w.map(x => `<p class="warn">${esc(x)}</p>`).join("")}${ed.msg ? `<p class="err">${esc(ed.msg)}</p>` : ""}${ed.add.length ? `<div class="acts">${addHtml(ed)}</div>` : ""}`;
+}
+function edHtml() {
+  return `<div class="cand"><strong>Editar influencia</strong>${formHtml(ed)}
+<label class="wide">Resumen y fuente<textarea id="ce-evidence" data-f="evidence" rows="5">${esc(ed.evidence)}</textarea></label>
+<label class="wide">Enlace de la fuente<input id="ce-url" data-f="url" type="url" inputmode="url" placeholder="https://" value="${esc(ed.url)}" autocomplete="off"></label>
+<div data-notes aria-live="polite">${edNotes()}</div>
+<div class="acts"><button class="main" data-edsave ${ed.busy ? "disabled" : ""}>${ed.busy ? "Guardando…" : "Guardar cambios"}</button><button data-edcancel ${ed.busy ? "disabled" : ""}>Cancelar</button></div></div>`;
+}
+const redrawEd = () => { const el = document.querySelector("[data-ed] [data-notes]"); if (el && ed) el.innerHTML = edNotes() };
+const REL = ["target_director_id", "target_movie_id", "target_movie", "source_director_id", "source_movie_id", "source_movie", "type_id", "evidence", "url"];
+async function saveEd() {
+  const c = ed;
+  if (!c || c.busy) return;
+  if (!edChanged()) { ed = null; return drawRels() }
+  c.msg = ""; checkEd();
+  if (c.e.length) return redrawEd();
+  c.busy = true; drawRels();
+  try {
+    const [old] = await q(`select r.*, coalesce(t.name, '') as type from relations r left join relation_types t on t.id = r.type_id where r.id = ${+c.edit}`), was = c.old;
+    if (!old) throw {msg: "Esa influencia ya no existe. Cancela y recarga la página."};
+    // Si cambió en otra pestaña o dispositivo, no se pisa.
+    if (["source_movie", "target_movie", "source_movie_id", "target_movie_id", "type", "evidence", "url"].some(f => String(old[f] ?? "") !== String(was[f] ?? ""))) throw {msg: "Esta influencia cambió desde que abriste la página. Recarga antes de editarla."};
+    const now = [+byName.get(low(c.target_director)).id, c.t.id, titleOf(c.t, c.target_movie.trim()), +byName.get(low(c.source_director)).id, c.s.id, titleOf(c.s, c.source_movie.trim()), parseInt(normType(c.type)), c.evidence.trim(), c.url.trim()];
+    const put = v => q(`update relations set ${REL.map((f, k) => `${f} = ${lit(v[k])}`).join(", ")} where id = ${+c.edit} returning id`);
+    if (!(await put(now)).length) throw {msg: "Esa influencia ya no existe. Cancela y recarga la página."};
+    if (ed === c) ed = null;
+    toast(`Cambios guardados: ${c.source_director} → ${c.target_director}`, async () => {
+      try { await put(REL.map(f => old[f])); await loadRels(); cands.forEach(check); draw(); drawCands() }
+      catch (e) { say(`No se deshizo: ${why(e)}.`, "err") }
+    });
+    await loadRels().catch(() => say("El cambio se guardó, pero no pude actualizar la lista. Recarga la página.", "warn"));
+  } catch (e) { c.msg = e?.msg || `No pude confirmar el cambio: ${why(e)}. Puedes reintentar.` }
+  c.busy = false; cands.forEach(check); draw(); drawCands();
+}
 const FIELDS = [["source_director", "Influye", "dirs"], ["target_director", "Recibe", "dirs"], ["source_movie", "Película que influye", "movs"], ["target_movie", "Película donde se ve", "movs"]];
 function candHtml(c) {
-  const pick = (r, f) => r.state === "many" ? `<label>¿Cuál "${esc(c[f])}"?<select data-pick="${f}"><option value="">Elegir</option>${r.list.map(m => `<option value="${esc(m.id)}">${esc(`${m.title} (${m.year}), ${m.director}`)}</option>`).join("")}</select></label>` : "";
   const who = `${esc(c.source_director || "¿Quién?")} → ${esc(c.target_director || "¿A quién?")}`;
   const quote = `${c.evidence ? `<p class="quote">${esc(c.evidence)}</p>` : ""}${link(c.url)}`;
   if (c.done) return `<div class="h"><strong>${who}</strong><button data-undo ${c.busy ? "disabled" : ""}>Deshacer</button></div><p>${esc(c.source_movie || "sin película")} → ${esc(c.target_movie || "sin película")}</p><p class="type">${esc(c.type)}</p>${quote}<p class="ok">Influencia guardada.</p>${c.msg ? `<p class="err">${esc(c.msg)}</p>` : ""}`;
   return `<div class="h"><strong>${who}</strong><button data-rm>Quitar</button></div>
 ${quote}
-<div class="g">${FIELDS.map(([f, l, d]) => `<label>${l}<input id="c${c.n}-${f}" data-f="${f}" list="${d}" value="${esc(c[f])}" autocomplete="off"></label>`).join("")}<label>Tipo<select id="c${c.n}-type" data-f="type"><option value="">Elegir tipo</option>${types.map(t => `<option ${t.type === c.type ? "selected" : ""}>${esc(t.type)}</option>`).join("")}</select></label></div>
-${pick(c.s, "source_movie")}${pick(c.t, "target_movie")}
+${formHtml(c)}
+${pickHtml(c, c.s, "source_movie")}${pickHtml(c, c.t, "target_movie")}
 ${c.e.map(x => `<p class="err">${esc(x)}</p>`).join("")}${c.w.map(x => `<p class="warn">${esc(x)}</p>`).join("")}${c.msg ? `<p class="err">${esc(c.msg)}</p>` : ""}
-<div class="acts">${c.add.map(n => `<button data-add="${esc(n)}">Sumar a ${esc(n)} a tus directores</button>`).join(" ")}<button class="main" id="c${c.n}-save" data-save ${c.e.length || c.busy ? "disabled" : ""}>${c.busy ? "Guardando…" : "Guardar influencia"}</button></div>`;
+<div class="acts">${addHtml(c)}<button class="main" id="c${c.n}-save" data-save ${c.e.length || c.busy ? "disabled" : ""}>${c.busy ? "Guardando…" : "Guardar influencia"}</button></div>`;
 }
 function drawCands() {
   $("cands").hidden = !cands.some(mine) && !$("cMsg").textContent;
@@ -321,8 +381,8 @@ function tally() {
   // Una investigación cuesta: la lista sobrevive a una recarga.
   try { localStorage.setItem("cands", JSON.stringify({seq, cands: cands.map(({t, s, e, w, add, busy, msg, ...c}) => c)})) } catch {}
 }
-const candOf = el => cands.find(c => c.n === +el.closest(".cand")?.dataset.n);
-$("cL").addEventListener("change", e => {
+const candOf = el => el.closest("[data-ed]") ? ed : cands.find(c => c.n === +el.closest(".cand")?.dataset.n);
+const onChange = e => {
   const c = candOf(e.target), t = e.target;
   if (!c) return;
   if (t.dataset.pick) c[t.dataset.pick + "_id"] = t.value;
@@ -333,18 +393,20 @@ $("cL").addEventListener("change", e => {
     if (t.dataset.f.startsWith("target")) delete c.target_movie_id;
   }
   // El foco pasa al control siguiente antes de redibujar.
-  setTimeout(() => { if (cands.includes(c)) redrawCand(c) });
-});
-$("cL").addEventListener("focusin", e => {
+  setTimeout(() => { if (c === ed) redrawEd(); else if (cands.includes(c)) redrawCand(c) });
+};
+const onFocus = e => {
   const c = candOf(e.target), f = e.target.dataset.f;
   if (!c || !/movie/.test(f || "")) return;
   const d = low(c[f.replace("movie", "director")]);
   $("movs").innerHTML = d ? movies.filter(m => low(m.director).includes(d)).map(m => `<option value="${esc(titled(m))}">`).join("") : "";
-});
+};
 const titled = m => (titles.get(low(m.title)) || []).length > 1 && m.year ? `${m.title} (${m.year})` : m.title;
-$("cL").addEventListener("click", async e => {
+const onClick = async e => {
   const c = candOf(e.target), b = e.target.closest("button");
   if (!c || !b) return;
+  if ("edsave" in b.dataset) return saveEd();
+  if ("edcancel" in b.dataset) { ed = null; return drawRels() }
   if ("save" in b.dataset) return saveCand(c);
   if ("undo" in b.dataset) return undoCand(c);
   if ("rm" in b.dataset) { cands = cands.filter(x => x !== c); drawCands(); return drawList() }
@@ -355,9 +417,10 @@ $("cL").addEventListener("click", async e => {
       await q(`insert into directors (name) values (${lit(name)}) on conflict (lower(name)) do update set listed = true returning id`);
       await loadDirs(); dirList();
       cands.forEach(check); drawCands(); draw();
-    } catch (x) { b.disabled = false; $("cMsg").textContent = "No se agregó: " + why(x) + "."; $("cMsg").className = "msg err" }
+    } catch (x) { b.disabled = false; const t = "No se agregó: " + why(x) + "."; if (c === ed) { ed.msg = t; redrawEd() } else { $("cMsg").textContent = t; $("cMsg").className = "msg err" } }
   }
-});
+};
+for (const id of ["cL", "inL", "outL"]) { $(id).addEventListener("change", onChange); $(id).addEventListener("focusin", onFocus); $(id).addEventListener("click", onClick) }
 $("drop").onclick = () => { const old = cands.filter(mine); cands = cands.filter(c => !mine(c)); $("cMsg").textContent = ""; drawCands(); drawList(); toast("Lista cerrada", () => { cands = [...old, ...cands].sort((a, b) => a.n - b.n); drawCands(); drawList() }) };
 $("manual").onclick = () => { addCands([{}], "manual", cur); $(`c${seq}-source_director`)?.focus() };
 // Se guarda el título como está en el catálogo, sin el año que a veces agrega Claude.
@@ -453,12 +516,14 @@ async function append(d, l) {
   note("Guardando los hallazgos en el consolidado…", ""); $("save").disabled = $("toText").disabled = true;
   try {
     const [row] = await q(`select coalesce(detail, '') as detail, detail_unavailable as nd from directors where id = ${+d.id}`);
-    const full = merge(row.detail, l), news = full !== row.detail.trimEnd();
+    let full = merge(row.detail, l);
+    const news = full !== row.detail.trimEnd();
     if (news) {
       if (full.length > 100000) return note("El consolidado llegó a su máximo de 100.000 caracteres, así que no agregué los hallazgos.", "err");
       // Si alguien lo cambió entre la lectura y esto, no se guarda nada encima.
-      const n = await q(`update directors set detail = ${lit(full)}, detail_unavailable = false where id = ${+d.id} and coalesce(detail, '') = coalesce(${lit(row.detail)}, '') returning id`);
+      const n = await q(`update directors set detail = ordenar_consolidado(${lit(full)}), detail_unavailable = false where id = ${+d.id} and coalesce(detail, '') = coalesce(${lit(row.detail)}, '') returning id, detail`);
       if (!n.length) return note("El consolidado cambió mientras guardaba. Los hallazgos siguen aquí: usa el botón para reintentar.", "err");
+      full = n[0].detail;
       const drafted = new Map();
       show(full, v => { const r = merge(v, l); drafted.set(r, v); return r });
       toast(`Hallazgos agregados al consolidado de ${d.name}`, async () => {
@@ -488,7 +553,8 @@ ${guides.influencias || ""}${web ? "\n\n" + (guides.investigar || "") : ""}
 </criteria>
 ${listOf("types", types.map(t => `${t.type.replace(/^\d+-/, "")}: ${t.desc}`))}
 ${listOf("subject_filmography", filmsOf(d).map(m => `${m.title} (${m.year})`))}
-${listOf("already_loaded", [...got(d), ...rels.filter(r => low(r.target_director) !== low(d.name) && filmsOf(d).some(m => String(m.id) === String(r.target_movie_id)))].map(r => `${r.source_director} | ${r.source_movie} | ${r.target_movie} | ${r.type.replace(/^\d+-/, "")}`))}`;
+${listOf("already_loaded", [...got(d), ...rels.filter(r => low(r.target_director) !== low(d.name) && filmsOf(d).some(m => String(m.id) === String(r.target_movie_id)))].map(r => `${r.source_director} | ${r.source_movie} | ${r.target_movie} | ${r.type.replace(/^\d+-/, "")}`))}
+${listOf("already_proposed", cands.filter(c => c.owner === d.id && !c.done).map(c => `${c.source_director} | ${c.source_movie} | ${c.target_movie}`))}`;
 const FORMAT = web => `Answer with a JSON array only, empty if there is nothing, strongest evidence first:
 [{"target_director":"","target_movie":"","source_director":"","source_movie":"","type":"General influence","inferred":[],"flag":"","points":[{"text":"","source":"Outlet year"${web ? `,"url":"https://..."` : ""}}]}]
 - "source_*" is who influences; "target_*" is who receives the influence.
@@ -496,8 +562,9 @@ const FORMAT = web => `Answer with a JSON array only, empty if there is nothing,
 - "flag": the doubt the user must settle, in Spanish, or "".
 - "points": one per point as defined in the criteria, each a short quote or description in English.${web ? " The url must be the exact page you saw in your search results." : ""}
 - Co-directed films: if the influencing film has two directors, write both in "source_director" as "A & B"; the page keeps one. In "target_director" give only the director asked about.
-- Skip pairs already loaded, also those loaded on a co-director of the same film.`;
+- Skip pairs already loaded or already proposed, also those loaded on a co-director of the same film.`;
 const extractPrompt = (d, text) => `Extract from the notes the film influences on ${d.name}, applying the criteria. Use only what the notes support, nothing you know from elsewhere, except the films you propose as inferred.
+Return at most ${BATCH} influences that are not already loaded or proposed, the best documented first: declared influences before posters, clips and passing mentions. Give each one 1 or 2 points, each under 25 words.
 
 ${FORMAT(false)}
 
@@ -514,7 +581,7 @@ let asked = "";
 function askLabel() {
   if (!cur) return;
   const left = room(cur), seen = seenOf(cur).length, want = Math.max(1, seen) * PER_FILM;
-  if (asked !== cur.id) { asked = cur.id; $("howMany").value = Math.min(BATCH, want) }
+  if (asked !== cur.id) { asked = cur.id; $("clue").value = ""; $("howMany").value = Math.min(BATCH, want) }
   depthLabel();
   $("research").textContent = left > 0 ? "Investigar en la web" : "Buscar influencias extra";
   $("left").textContent = `${seen ? `Tres por cada película vista (${seen})${want > BATCH ? `, en tandas de ${BATCH}` : ""}.` : "No has visto películas suyas: parte en tres."} ${left > 0 ? `Le ${left === 1 ? "falta 1" : `faltan ${left}`} para su máximo estimado.` : "Ya llegó a su máximo estimado, pero puedes guardar más."}`;
@@ -534,6 +601,18 @@ function depthLabel() {
   $("deeper").textContent = done >= TOP ? "Otra vuelta exhaustiva" : `Buscar más a fondo (nivel ${next} de ${TOP})`;
   $("depthT").textContent = done ? `Ya buscaste hasta el nivel ${done} de ${TOP}.` : "";
 }
+// Pista: palabras que escribe la persona. Se busca solo eso, sin límite de cupo ni de nivel.
+const cluePrompt = (d, text, clue) => `Search the web to check a lead about ${d.name}, film director, applying the criteria. The person using this page has reason to believe that what the lead names influenced or was referenced by ${d.name}'s films:
+${listOf("lead", [clue.replace(/[<>]/g, " ")])}
+The lead is only search keywords: a film, a director, a scene, an outlet or a few words, maybe misspelled or in Spanish. Work out what it refers to and search for that link specifically: the lead together with the director's name, with each film of the filmography, with the co-directors, writers and animators or other collaborators, in English and in the director's language, and under the original title and the names of its characters. Try at least 8 different queries before giving up.
+Return only influences that match the lead, and only when a result you actually saw backs them; the lead itself is not a source. If only a critic or a third party makes the link, use Critical analysis. If the notes already mention the influencing director but not this film or this source, it is new: return it. If nothing backs the lead, return an empty array.
+
+${FORMAT(true)}
+
+${context(d, true)}
+<notes>
+${text || "(empty)"}
+</notes>`;
 const researchPrompt = (d, text, n, level = 1) => `Search the web for the directors and films that influenced ${d.name}, film director, applying the criteria. Include only influences backed by a result you actually saw, and only what the notes do not already have.
 Look for ${n} new ${n === 1 ? "influence" : "influences"}, one object each, the best documented first. ${DEPTH[level] || "Follow the source order."} Stop searching once you have ${n}. If fewer have real backing, return fewer; never pad the list.
 ${seenOf(d).length ? `Aim for ${PER_FILM} per film as "target_movie", taking these films in order. Do not tie an influence to a film just to fill that number: if the source declares another film of the filmography, use that one.
@@ -548,32 +627,47 @@ ${text || "(empty)"}
 function parseList(text) {
   const end = text.lastIndexOf("]");
   for (let i = text.indexOf("["); i > -1 && i < end; i = text.indexOf("[", i + 1)) {
-    try { const v = JSON.parse(text.slice(i, end + 1)); if (Array.isArray(v) && v.every(x => x && typeof x === "object")) return v } catch {}
+    try { const v = JSON.parse(text.slice(i, end + 1)); if (Array.isArray(v) && v.every(x => x?.source_director) && (v.length || !text.includes('"source_director"'))) return v } catch {}
   }
-  return null;
+  return rescue(text);
+}
+// Respuesta cortada a la mitad: se aprovechan los objetos que alcanzaron a llegar completos.
+function rescue(text) {
+  const out = []; let from = -1, depth = 0, str = false, skip = false;
+  for (let i = Math.max(text.search(/\[\s*\{/), 0); i < text.length; i++) {
+    const c = text[i];
+    if (skip) { skip = false; continue }
+    if (str) { if (c === "\\") skip = true; else if (c === '"') str = false; continue }
+    if (c === '"') str = depth > 0;
+    else if (c === "{") { if (!depth++) from = i }
+    else if (c === "}" && depth && !--depth) try { const o = JSON.parse(text.slice(from, i + 1)); if (o.source_director) out.push(o) } catch {}
+  }
+  return out.length ? out : null;
 }
 const SAMPLE_ERR = {rate_limited: "Llegaste al límite de uso por ahora. Espera un rato y prueba de nuevo.", refused: "Claude no quiso responder esto.", session_expired: "Tu sesión venció. Vuelve a entrar a Claude.", prompt_too_large: "El consolidado es demasiado largo para una sola consulta."};
-async function ask(web, level = 1) {
+async function ask(web, level = 1, clue = "") {
   const d = cur, text = isNa($("text").value) ? "" : $("text").value.trim();
   if (!web && !text) return say("El consolidado está vacío. Escríbelo o investiga en la web primero.", "warn");
   ctl = new AbortController(); busy(true);
-  const t0 = Date.now(), verb = web ? `Claude está investigando${level > 1 ? ` a fondo (nivel ${level})` : ""} a ` : "Claude está leyendo el consolidado de ";
+  const t0 = Date.now(), verb = clue ? `Claude está buscando "${clue}" en ` : web ? `Claude está investigando${level > 1 ? ` a fondo (nivel ${level})` : ""} a ` : "Claude está leyendo el consolidado de ";
   const tick = () => say(`${verb}${d.name}… ${Math.round((Date.now() - t0) / 1000)} s`);
   tick(); const timer = setInterval(tick, 1000);
   try {
-    const r = await sample(web ? researchPrompt(d, text, +$("howMany").value, level) : extractPrompt(d, text), {signal: ctl.signal, cache: false, ...web ? {webSearch: true} : {}, ...level >= TOP ? {modelTier: "complex"} : {}});
+    const r = await sample(clue ? cluePrompt(d, text, clue) : web ? researchPrompt(d, text, +$("howMany").value, level) : extractPrompt(d, text), {signal: ctl.signal, cache: false, ...web ? {webSearch: true} : {}, ...level >= TOP ? {modelTier: "complex"} : {}});
+    clearInterval(timer);
     const list = parseList(r.text);
-    if (web && list) { depth[d.id] = Math.max(level, depth[d.id] || 0); try { localStorage.setItem("depth", JSON.stringify(depth)) } catch {} depthLabel() }
-    if (!list) say(r.truncated ? "La respuesta quedó cortada. Prueba con un consolidado más corto." : "La respuesta no vino en el formato esperado. Prueba de nuevo.", "err");
+    if (web && list && !clue) { depth[d.id] = Math.max(level, depth[d.id] || 0); try { localStorage.setItem("depth", JSON.stringify(depth)) } catch {} depthLabel() }
+    if (!list) say(r.truncated ? "La respuesta quedó cortada antes de la primera propuesta. Toca el botón de nuevo." : "La respuesta no vino en el formato esperado. Prueba de nuevo.", "err");
     else if (!list.length) {
-      if (web && !text && !got(d).length) await markNa(d);
+      if (clue) say(`No encontré una fuente que una "${clue}" con ${d.name}. Prueba con otras palabras o el título original. Si tienes la fuente, usa "Agregar a mano".`);
+      else if (web && !text && !got(d).length) await markNa(d);
       else say(`Sin influencias nuevas con respaldo para ${d.name}.${web && level < TOP ? " Puedes buscar más a fondo." : ""}`);
     }
     else {
       const urls = new Set((r.sources || []).map(s => norm(s.url)));
       if (web) for (const i of list) i.sure = pointsOf(i).every(p => urls.has(norm(p.url)));
       const from = seq; if (cur === d) $("cMsg").textContent = ""; addCands(list, web ? "web" : "claude", d);
-      say(`${list.length} ${list.length === 1 ? "propuesta" : "propuestas"} para ${d.name}. ${cur === d ? "Guarda cada una con su botón." : "Elígelo en la lista para verlas."}`, "ok");
+      say(`${list.length} ${list.length === 1 ? "propuesta" : "propuestas"} para ${d.name}. ${cur === d ? "Guarda cada una con su botón." : "Elígelo en la lista para verlas."}${r.truncated ? " La respuesta llegó cortada, así que pueden faltar: toca de nuevo para las demás." : !web && list.length >= BATCH ? " Van de a 12: toca de nuevo para las siguientes." : ""}`, "ok");
       if (cur === d) $("cands").scrollIntoView({behavior: "smooth"});
       if (web) await append(d, cands.filter(c => c.n > from && c.points.length));
     }
@@ -597,10 +691,16 @@ async function markNa(d) {
   } catch (e) { say(`Sin influencias con respaldo para ${d.name}, pero no pude marcarlo sin información: ${why(e)}.`, "err") }
 }
 const norm = u => String(u || "").replace(/^https?:\/\/(www\.)?/, "").replace(/[?#].*$/, "").replace(/\/$/, "").toLowerCase();
-function busy(b) { $("extract").disabled = $("research").disabled = $("deeper").disabled = b || !sample; $("stop").hidden = !b }
+function busy(b) { $("extract").disabled = $("research").disabled = $("deeper").disabled = $("clueGo").disabled = b || !sample; $("stop").hidden = !b }
 $("extract").onclick = () => ask(false);
 $("research").onclick = () => ask(true);
 $("deeper").onclick = () => ask(true, nextDepth(cur));
+$("clueF").onsubmit = e => {
+  e.preventDefault();
+  const c = $("clue").value.replace(/\s+/g, " ").trim();
+  if (!c) return $("clue").focus();
+  if (!$("clueGo").disabled) ask(true, 1, c);
+};
 $("stop").onclick = () => ctl?.abort();
 
 // ── Eventos ──
@@ -643,6 +743,7 @@ $("list").onclick = e => {
 };
 $("dir").addEventListener("click", e => {
   const t = e.target;
+  if (t.dataset.edit) startEdit(t.dataset.edit);
   if (t.dataset.del) remove(t.dataset.del);
   if (t.dataset.open) { const d = byName.get(low(t.dataset.open)); if (d) open(d) }
 });
