@@ -502,9 +502,9 @@ function merge(text, l) {
   }
   if (!fresh.length) return lines.join("\n");
   const add = fresh.sort((a, b) => b.n - a.n).map(b => b.text).join("\n\n");
-  // Los bloques nuevos van tras el último bloque, antes de una lista final de fuentes.
+  // Los bloques nuevos van tras el último bloque, antes de las notas o fuentes finales.
   let k = lines.findLastIndex(isHead), end = lines.length;
-  if (k >= 0) { const z = lines.findIndex((x, n) => n > k && /^\s*(sources?|fuentes?)\b[^—]*:?\s*$/i.test(x)); if (z > 0) end = z }
+  if (k >= 0) { const z = lines.findIndex((x, n) => n > k && /^\s*(-{3,}\s*$|={3}|(sources?|fuentes?|notes?|notas?)\b[^—]*:?\s*$)/i.test(x)); if (z > 0) end = z }
   return [lines.slice(0, end).join("\n").trimEnd(), add, lines.slice(end).join("\n")].filter(Boolean).join("\n\n");
 }
 async function append(d, l) {
