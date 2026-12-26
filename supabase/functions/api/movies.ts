@@ -94,7 +94,7 @@ export async function dropUnused(tx: Tx, ids: string[]) {
     and not exists (select 1 from relations where target_director_id = d.id or source_director_id = d.id)`;
 }
 
-async function insertMovie(tx: Tx, row: Record<string, unknown>) {
+export async function insertMovie(tx: Tx, row: Record<string, unknown>) {
   await tx`insert into movies ${tx(row)}`;
   if (row.director) await linkDirectors(tx, String(row.id), row.director);
 }

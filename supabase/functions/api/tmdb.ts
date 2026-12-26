@@ -29,6 +29,9 @@ export async function search(query: string, kind: string) {
   }));
 }
 
+export const searchMovies = async (query: string): Promise<any[]> =>
+  ((await get("/search/movie", { query, include_adult: "false" })).results || []).slice(0, 10);
+
 export async function details(id: string) {
   const d = await get(`/movie/${encodeURIComponent(id)}`, { append_to_response: "credits" });
   return {

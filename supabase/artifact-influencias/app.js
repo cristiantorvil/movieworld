@@ -248,7 +248,7 @@ function check(c) {
   c.add = [[c.target_director, T], [c.source_director, S]].filter(x => x[0].trim() && !x[1]).map(x => x[0].trim());
   for (const n of c.add) e.push(`${n} no está en tus directores.`);
   for (const [r, n] of [[c.t, c.target_movie], [c.s, c.source_movie]]) {
-    if (r.state === "missing") w.push(`"${n}" no está en tu catálogo de películas.`);
+    if (r.state === "missing") w.push(`"${n}" no está en tu catálogo: al guardar se buscará para agregarla a tu watchlist.`);
     if (r.state === "many") w.push(`"${n}" se repite: elige cuál es.`);
   }
   const k = key(c, c.t.id, c.s.id), type = normType(c.type);
