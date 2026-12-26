@@ -177,10 +177,11 @@ async function saveText() {
   let ok = false;
   try {
     const na = isNa(v);
-    const r = await q(`update directors set detail = ${na || !v.trim() ? "null" : lit(v)}, detail_unavailable = ${na} where id = ${+d.id} returning id`);
+    const r = await q(`update directors set detail = ${na || !v.trim() ? "null" : `ordenar_consolidado(${lit(v)})`}, detail_unavailable = ${na} where id = ${+d.id} returning id, detail`);
     if (!r.length) throw {code: "sql"};
     has[d.id] = !na && !!v.trim(); d.nd = na; ok = true;
-    if ($("text").value === v && cur === d) { saved = v; keepDraft(); say("Consolidado guardado.", "ok") }
+    const now = na ? v : r[0].detail || "";
+    if ($("text").value === v && cur === d) { $("text").value = saved = now; keepDraft(); say(now === v ? "Consolidado guardado." : "Consolidado guardado. Ordené a los directores por cantidad de citas.", "ok") }
     else if (drafts[d.id] === v) { delete drafts[d.id]; try { localStorage.setItem("drafts", JSON.stringify(drafts)) } catch {} }
   } catch (e) { say("No se guardó: " + why(e) + ".", "err") }
   $("save").disabled = $("toText").disabled = false;
@@ -515,12 +516,14 @@ async function append(d, l) {
   note("Guardando los hallazgos en el consolidado…", ""); $("save").disabled = $("toText").disabled = true;
   try {
     const [row] = await q(`select coalesce(detail, '') as detail, detail_unavailable as nd from directors where id = ${+d.id}`);
-    const full = merge(row.detail, l), news = full !== row.detail.trimEnd();
+    let full = merge(row.detail, l);
+    const news = full !== row.detail.trimEnd();
     if (news) {
       if (full.length > 100000) return note("El consolidado llegó a su máximo de 100.000 caracteres, así que no agregué los hallazgos.", "err");
       // Si alguien lo cambió entre la lectura y esto, no se guarda nada encima.
-      const n = await q(`update directors set detail = ${lit(full)}, detail_unavailable = false where id = ${+d.id} and coalesce(detail, '') = coalesce(${lit(row.detail)}, '') returning id`);
+      const n = await q(`update directors set detail = ordenar_consolidado(${lit(full)}), detail_unavailable = false where id = ${+d.id} and coalesce(detail, '') = coalesce(${lit(row.detail)}, '') returning id, detail`);
       if (!n.length) return note("El consolidado cambió mientras guardaba. Los hallazgos siguen aquí: usa el botón para reintentar.", "err");
+      full = n[0].detail;
       const drafted = new Map();
       show(full, v => { const r = merge(v, l); drafted.set(r, v); return r });
       toast(`Hallazgos agregados al consolidado de ${d.name}`, async () => {
