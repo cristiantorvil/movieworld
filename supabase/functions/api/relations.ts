@@ -109,7 +109,7 @@ async function review(db: any, items: any[]) {
       if (d && !known) r.warnings.push(`${d} no está en tus directores`);
       const res = r[side] = resolveMovie(movies, it[side + "_movie"], d, it[side + "_movie_id"]);
       if (res.error) r.errors.push(res.error);
-      else if (res.state === "falta") r.warnings.push(`"${it[side + "_movie"]}" no está en tus películas`);
+      else if (res.state === "falta") r.warnings.push(`"${it[side + "_movie"]}" no está en tus películas: se buscará para agregarla a tu watchlist`);
       else if (res.state === "ambiguo") r.warnings.push(`"${it[side + "_movie"]}" está repetida: elige cuál`);
     }
     for (const dup of existing.get(key(it, r.target.id, r.source.id)) || []) {
