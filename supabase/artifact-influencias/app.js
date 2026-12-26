@@ -557,7 +557,7 @@ ${listOf("types", types.map(t => `${t.type.replace(/^\d+-/, "")}: ${t.desc}`))}
 ${listOf("subject_filmography", filmsOf(d).map(m => `${m.title} (${m.year})`))}
 ${listOf("already_loaded", [...got(d), ...rels.filter(r => low(r.target_director) !== low(d.name) && filmsOf(d).some(m => String(m.id) === String(r.target_movie_id)))].map(r => `${r.source_director} | ${r.source_movie} | ${r.target_movie} | ${r.type.replace(/^\d+-/, "")}`))}
 ${listOf("already_proposed", cands.filter(c => c.owner === d.id && !c.done).map(c => `${c.source_director} | ${c.source_movie} | ${c.target_movie}`))}`;
-const FORMAT = web => `Answer with a JSON array only, empty if there is nothing, strongest evidence first:
+const FORMAT = web => `Answer with a JSON array only, empty if there is nothing, ${web ? "strongest evidence first" : "in the order of the notes' blocks"}:
 [{"target_director":"","target_movie":"","source_director":"","source_movie":"","type":"General influence","inferred":[],"flag":"","points":[{"text":"","source":"Outlet year"${web ? `,"url":"https://..."` : ""}}]}]
 - "source_*" is who influences; "target_*" is who receives the influence.
 - "inferred": "target_movie" and/or "source_movie" when you proposed that film and the source does not declare it.
@@ -566,7 +566,11 @@ const FORMAT = web => `Answer with a JSON array only, empty if there is nothing,
 - Co-directed films: if the influencing film has two directors, write both in "source_director" as "A & B"; the page keeps one. In "target_director" give only the director asked about.
 - Skip pairs already loaded or already proposed, also those loaded on a co-director of the same film.`;
 const extractPrompt = (d, text) => `Extract from the notes the film influences on ${d.name}, applying the criteria. Use only what the notes support, nothing you know from elsewhere, except the films you propose as inferred.
-Return at most ${BATCH} influences that are not already loaded or proposed, the best documented first: declared influences before posters, clips and passing mentions. Give each one 1 or 2 points, each under 25 words.
+Return at most ${BATCH} influences that are not already loaded or proposed, following the notes' blocks: each block is one influencing director, headed "N Director — Type", and N is how much evidence there is.
+- Go from the highest N to the lowest and return one influence per block, its best documented film, before a second one from any block. Skip a block only if all it supports is already loaded or proposed.
+- Never skip or postpone a block because its quotes do not name a film by ${d.name}: propose the most fitting one from the filmography and mark "target_movie" as inferred. The same goes for quotes tied to a film that is not in the filmography.
+- Within a block, prefer declared influences to posters, clips and passing mentions.
+Give each influence 1 or 2 points, each under 25 words.
 
 ${FORMAT(false)}
 
