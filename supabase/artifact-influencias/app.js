@@ -57,6 +57,7 @@ function indexRels() {
 const got = d => relIn.get(low(d.name)) || [];
 const gave = d => relOut.get(low(d.name)) || [];
 const room = d => d.max - got(d).length - gave(d).length;
+const roomText = d => room(d) < 0 ? `${-room(d)} de más` : `${room(d)} libres`;
 const countries = d => d.country.split(",").map(c => c.trim()).filter(Boolean);
 
 // ── Explorador ──
@@ -69,6 +70,7 @@ function pass(d, skipYear) {
   if (st === "ready" && (got(d).length || !has[d.id])) return false;
   if (st === "room" && room(d) <= 0) return false;
   if (st === "full" && room(d) > 0) return false;
+  if (st === "over" && room(d) >= 0) return false;
   return !t || plain(d.name + " " + d.movement).includes(t);
 }
 // El gráfico parte por décadas; al tocar una se abre en sus diez años, y ahí se elige el año.
@@ -99,12 +101,12 @@ function stepYear(by) {
 function drawList() {
   const first = d => d.years[0] || 9999, waiting = new Map();
   for (const c of cands) if (!c.done && c.owner != null) waiting.set(+c.owner, (waiting.get(+c.owner) || 0) + 1);
-  const cmp = {room: (a, b) => room(b) - room(a), year: (a, b) => first(a) - first(b), in: (a, b) => got(b).length - got(a).length, out: (a, b) => gave(b).length - gave(a).length, name: () => 0}[$("fSort").value];
+  const cmp = {room: (a, b) => room(b) - room(a), over: (a, b) => room(a) - room(b), year: (a, b) => first(a) - first(b), in: (a, b) => got(b).length - got(a).length, out: (a, b) => gave(b).length - gave(a).length, name: () => 0}[$("fSort").value];
   const f = [...dirs.values()].filter(d => pass(d)).sort((a, b) => cmp(a, b) || a.name.localeCompare(b.name));
   $("count").textContent = f.length.toLocaleString("es-CL") + (f.length === 1 ? " director" : " directores");
   $("list").innerHTML = f.slice(0, limit).map(d => {
     const y = d.years, span = y.length ? y[0] === y.at(-1) ? y[0] : y[0] + "–" + y.at(-1) : "sin año";
-    return `<button class="row" data-id="${esc(d.id)}" aria-current="${cur?.id === d.id}"><strong>${esc(d.name)}</strong><span class="mut">${esc([span, d.country, has[d.id] ? "con consolidado" : d.nd ? "sin información" : "", waiting.has(+d.id) ? `${waiting.get(+d.id)} por revisar` : ""].filter(Boolean).join(" · "))}</span><span class="r">${got(d).length} recibidas<br><span class="mut">${Math.max(0, room(d))} libres</span></span></button>`;
+    return `<button class="row" data-id="${esc(d.id)}" aria-current="${cur?.id === d.id}"><strong>${esc(d.name)}</strong><span class="mut">${esc([span, d.country, has[d.id] ? "con consolidado" : d.nd ? "sin información" : "", room(d) < 0 && gave(d).length ? `influyó ${gave(d).length} veces` : "", waiting.has(+d.id) ? `${waiting.get(+d.id)} por revisar` : ""].filter(Boolean).join(" · "))}</span><span class="r">${got(d).length} recibidas<br><span class="mut">${roomText(d)}</span></span></button>`;
   }).join("") + (f.length > limit ? `<button id="more" style="margin:10px 0">Ver más (${f.length - limit})</button>` : "") + (f.length ? "" : `<p class="mut" style="padding:16px 8px">Ningún director calza con estos filtros.</p>`);
 }
 function draw() {
@@ -130,7 +132,7 @@ function drawRels() {
   $("outW").hidden = !b.length;
   $("outT").textContent = `Influyó a otros (${b.length})`;
   $("outL").innerHTML = b.map(r => relRow(r, r.target_director)).join("");
-  $("dMeta").textContent = [cur.years.length ? "Primera película en tu catálogo: " + cur.years[0] : "", cur.country, cur.movement, Math.max(0, room(cur)) + " cupos libres de " + cur.max].filter(Boolean).join(" · ");
+  $("dMeta").textContent = [cur.years.length ? "Primera película en tu catálogo: " + cur.years[0] : "", cur.country, cur.movement, room(cur) < 0 ? `${-room(cur)} sobre el máximo de ${cur.max}` : room(cur) + " cupos libres de " + cur.max].filter(Boolean).join(" · ");
 }
 const say = (t, c = "") => { $("msg").textContent = t; $("msg").className = "msg " + c };
 function keepDraft() {

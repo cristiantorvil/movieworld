@@ -222,6 +222,7 @@
             <option value="ready">Con consolidado y sin cargar</option>
             <option value="room">Con cupos libres</option>
             <option value="full">Sin cupos libres</option>
+            <option value="over">Sobre el máximo</option>
           </select>
         </div>
         <div>
@@ -232,6 +233,7 @@
           <label for="fSort">Ordenar por</label>
           <select id="fSort">
             <option value="room">Más cupos libres</option>
+            <option value="over">Más pasados del máximo</option>
             <option value="year">Primera película</option>
             <option value="in">Más influencias recibidas</option>
             <option value="out">Más influyentes</option>
@@ -435,6 +437,7 @@ import {
     var firstYear = function (d) { return d.years.length ? d.years[0] : Infinity; };
     var cmp = {
       room: function (a, b) { return room(b) - room(a); },
+      over: function (a, b) { return room(a) - room(b); },
       year: function (a, b) { var x = firstYear(a), y = firstYear(b); return x === y ? 0 : x - y; },
       in: function (a, b) { return b.in - a.in; },
       out: function (a, b) { return b.out - a.out; },
@@ -448,6 +451,7 @@ import {
       if (state === "ready" && (d.in > 0 || !d.hasDetail)) return false;
       if (state === "room" && room(d) <= 0) return false;
       if (state === "full" && room(d) > 0) return false;
+      if (state === "over" && room(d) >= 0) return false;
       return !text || plain(d.name + " " + d.movement).indexOf(text) !== -1;
     }).sort(function (a, b) { return cmp(a, b) || a.name.localeCompare(b.name); });
   }
@@ -466,7 +470,7 @@ import {
         esc([span, d.country, d.movement].filter(Boolean).join(" · ")) + "</span></span>" +
         (d.hasDetail ? '<span class="pill" title="Tiene consolidado">📝</span>' : "") +
         '<span class="pill" title="Influencias recibidas / dadas">↓' + d.in + " ↑" + d.out + "</span>" +
-        '<span class="pill" title="Cupos libres">' + Math.max(0, room(d)) + " libres</span>";
+        '<span class="pill" title="Cupos libres">' + (room(d) < 0 ? -room(d) + " de más" : room(d) + " libres") + "</span>";
       b.onclick = function () {
         $("dirInput").value = d.name;
         loadDirector(d.name).then(function () {
