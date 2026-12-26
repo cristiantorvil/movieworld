@@ -9,6 +9,9 @@ const RELATIONS = `select r.id::int as row, t.name as target_director, coalesce(
   from relations r join directors t on t.id = r.target_director_id join directors s on s.id = r.source_director_id
   left join relation_types y on y.id = r.type_id`;
 
+// Para la ficha de un director: además trae el resumen y el enlace (no van en el grafo).
+const DETAILED = RELATIONS.replace("\n  from relations r", ",\n  coalesce(r.evidence, '') as evidence, coalesce(r.url, '') as url\n  from relations r");
+
 export async function meta() {
   const types = await sql`select name as type, coalesce(description, '') as "desc" from relation_types order by id`;
   const directors = await sql`select name from directors where listed order by id`;
@@ -32,7 +35,7 @@ export async function directorRelations(director: string) {
   const name = str(director);
   if (!name) return { ok: false, error: "falta director" };
   const [d] = await sql`select id::int as id, detail, movement, country, language from directors where listed and lower(name) = lower(${name})`;
-  const rows = await sql.unsafe(`${RELATIONS} where lower(t.name) = lower($1) or lower(s.name) = lower($1) order by r.id`, [name]);
+  const rows = await sql.unsafe(`${DETAILED} where lower(t.name) = lower($1) or lower(s.name) = lower($1) order by r.id`, [name]);
   const movies = await sql`select m.id, m.title, m.year, m.rating::float8 as rating, m.poster_path
     from movies m join movie_directors md on md.movie_id = m.id join directors d on d.id = md.director_id
     where lower(d.name) = lower(${name}) order by m.year nulls last, m.title`;
@@ -110,6 +113,7 @@ async function review(db: any, items: any[]) {
       else if (res.state === "ambiguo") r.warnings.push(`"${it[side + "_movie"]}" está repetida: elige cuál`);
     }
     for (const dup of existing.get(key(it, r.target.id, r.source.id)) || []) {
+      if (it.row && dup.row === Number(it.row)) continue; // es la misma que se está editando
       if (dup.type === r.type) { r.duplicateRow = dup.row; r.errors.push(`ya está cargada (n.º ${dup.row})`); }
       else r.warnings.push(`ya existe con tipo "${dup.type}" (n.º ${dup.row})`);
     }
@@ -136,6 +140,34 @@ export const add = (items: any[]) => write(async (tx) => {
     results.push({ i: r.i, ok: true, row: saved.id, warnings: r.warnings });
   }
   return { ok: true, added, results };
+});
+
+// Edita una influencia guardada. "was" es como la vio la página: si cambió entremedio, no se pisa.
+const SEEN = ["target_director", "source_director", "target_movie", "source_movie", "type", "evidence", "url"];
+export const update = (it: any) => write(async (tx) => {
+  const [cur] = await tx.unsafe(`${DETAILED} where r.id = $1`, [Number(it?.row) || 0]);
+  if (!cur) return { ok: false, error: "esa influencia ya no existe" };
+  if (SEEN.some((k) => str(cur[k]) !== str(it.was?.[k]))) return { ok: false, error: "la influencia cambió desde que abriste la página: recárgala" };
+  const [r] = await review(tx, [it]);
+  const errors = [...r.errors];
+  if (!r.type && !errors.length) errors.push("falta el tipo");
+  for (const side of ["target", "source"]) {
+    if (r[side + "Director"].name && !r[side + "Director"].exists) errors.push(`${r[side + "Director"].name} no está en tus directores`);
+    if (r[side].state === "ambiguo") errors.push(`"${it[side + "_movie"]}" está repetida: agrega el año, por ejemplo "${it[side + "_movie"]} (${r[side].candidates[0].year})"`);
+  }
+  if (str(it.url) && !/^https:\/\/\S+$/.test(str(it.url))) errors.push("el enlace debe partir con https://");
+  if (errors.length) return { ok: false, error: errors.join("; ") };
+  const title = (side: string) => r[side].state === "ok" ? r[side].candidates[0].title : str(it[side + "_movie"]) || null;
+  const [same] = await tx`select id from relations where id <> ${cur.row} and target_movie_id = ${r.target.id || null}
+    and source_movie_id = ${r.source.id || null} limit 1`;
+  if (same && !(cur.target_movie_id === r.target.id && cur.source_movie_id === r.source.id)) {
+    return { ok: false, error: `esas dos películas ya están unidas en otra influencia (n.º ${same.id})` };
+  }
+  await tx`update relations set target_director_id = ${await directorId(tx, r.targetDirector.name)}, target_movie_id = ${r.target.id || null},
+    target_movie = ${title("target")}, source_director_id = ${await directorId(tx, r.sourceDirector.name)}, source_movie_id = ${r.source.id || null},
+    source_movie = ${title("source")}, type_id = ${r.typeId}, evidence = ${str(it.evidence) || null}, url = ${str(it.url) || null}
+    where id = ${cur.row}`;
+  return { ok: true, row: cur.row, warnings: r.warnings };
 });
 
 export const remove = (items: any[]) => write(async (tx) => {
@@ -181,7 +213,10 @@ export const setDirectorFields = (items: any[]) => write(async (tx) => {
     if (!d) { results.push({ director: name, ok: false, error: "no encontrado" }); continue; }
     const { set, written, skipped } = fieldSet(it.changes, d, !!it.overwrite);
     if (written.length) await tx`update directors set ${tx(set)} where id = ${d.id}`;
-    results.push({ director: name, ok: true, row: Number(d.id), written, skipped });
+    // Los directores del consolidado quedan de más a menos citas.
+    const [now] = written.includes("detail")
+      ? await tx`update directors set detail = public.ordenar_consolidado(detail) where id = ${d.id} returning detail` : [];
+    results.push({ director: name, ok: true, row: Number(d.id), written, skipped, detail: now?.detail });
   }
   return { ok: true, results };
 });
