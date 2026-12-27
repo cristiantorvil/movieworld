@@ -564,6 +564,7 @@ const FORMAT = web => `Answer with a JSON array only, empty if there is nothing,
 - "flag": the doubt the user must settle, in Spanish, or "".
 - "points": one per point as defined in the criteria, each a short quote or description in English.${web ? " The url must be the exact page you saw in your search results." : ""}
 - Co-directed films: if the influencing film has two directors, write both in "source_director" as "A & B"; the page keeps one. In "target_director" give only the director asked about.
+- Never give the director asked about as their own influence, and skip nods to their own earlier work.
 - Skip pairs already loaded or already proposed, also those loaded on a co-director of the same film.`;
 const extractPrompt = (d, text) => `Extract from the notes the film influences on ${d.name}, applying the criteria. Use only what the notes support, nothing you know from elsewhere, except the films you propose as inferred.
 Return at most ${BATCH} influences that are not already loaded or proposed, following the notes' blocks: each block is one influencing director, headed "N Director — Type", and N is how much evidence there is.
@@ -610,8 +611,8 @@ function depthLabel() {
 // Pista: palabras que escribe la persona. Se busca solo eso, sin límite de cupo ni de nivel.
 const cluePrompt = (d, text, clue) => `Search the web to check a lead about ${d.name}, film director, applying the criteria. The person using this page has reason to believe that what the lead names influenced or was referenced by ${d.name}'s films:
 ${listOf("lead", [clue.replace(/[<>]/g, " ")])}
-The lead is only search keywords: a film, a director, a scene, an outlet or a few words, maybe misspelled or in Spanish. Work out what it refers to and search for that link specifically: the lead together with the director's name, with each film of the filmography, with the co-directors, writers and animators or other collaborators, in English and in the director's language, and under the original title and the names of its characters. Try at least 8 different queries before giving up.
-Return only influences that match the lead, and only when a result you actually saw backs them; the lead itself is not a source. If only a critic or a third party makes the link, use Critical analysis. If the notes already mention the influencing director but not this film or this source, it is new: return it. If nothing backs the lead, return an empty array.
+The lead is only search keywords: a film, a director, a scene, an outlet or a few words, maybe misspelled or in Spanish. Work out what it refers to and search for that link specifically: the lead together with the director's name, with each film of the filmography, with the co-directors, writers and animators or other collaborators, in English and in the director's language, and under the original title and the names of its characters. If the lead is a film or series from the filmography, it is the work that received the influence: search for what inspired it, and return it as "target_movie"; where it is mentioned or referenced later does not matter. Try at least 8 different queries before giving up.
+Return only influences that match the lead (or, when the lead is the director's own work, influences on that work), and only when a result you actually saw backs them; the lead itself is not a source. If only a critic or a third party makes the link, use Critical analysis. If the notes already mention the influencing director but not this film or this source, it is new: return it. If nothing backs the lead, return an empty array.
 
 ${FORMAT(true)}
 
