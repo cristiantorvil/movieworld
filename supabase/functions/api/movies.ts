@@ -111,10 +111,16 @@ async function updateMovie(tx: Tx, current: any, set: Record<string, unknown>) {
 }
 
 // ── Lectura ──
+// Influencias en que aparece cada película, recibidas o dadas.
+const influences = sql`left join (select movie_id, count(*)::int as influences from (
+    select source_movie_id as movie_id from relations union all select target_movie_id from relations) r
+  where movie_id is not null group by movie_id) i on i.movie_id = movies.id`;
+
 export async function pull() {
   const rows = await sql`select id, title, year, rating::float8 as rating, diary_count, elo_rating, elo_games, elo_win, elo_loss,
     rewatch, rw_elo, rw_games, rw_win, rw_loss, director, genre, poster_path, country, original_language, collection,
-    backdrop_path, imdb_id, type, runtime, vote_average::float8 as vote_average, vote_count from movies order by id`;
+    backdrop_path, imdb_id, type, runtime, vote_average::float8 as vote_average, vote_count,
+    coalesce(influences, 0) as influences from movies ${influences} order by id`;
   return { ok: true, movies: rows.map((r) => ({
     title: r.title, year: blank(r.year), rating: blank(r.rating), plays: blank(r.diary_count), tmdbId: outId(r.id),
     elo: blank(r.elo_rating), games: blank(r.elo_games), wins: blank(r.elo_win), losses: blank(r.elo_loss),
@@ -122,7 +128,7 @@ export async function pull() {
     director: blank(r.director), genre: blank(r.genre), poster: blank(r.poster_path), country: blank(r.country),
     originalLanguage: blank(r.original_language), collection: blank(r.collection), backdrop: blank(r.backdrop_path),
     imdbId: blank(r.imdb_id), type: blank(r.type), runtime: blank(r.runtime), voteAverage: blank(r.vote_average),
-    voteCount: blank(r.vote_count),
+    voteCount: blank(r.vote_count), influences: r.influences,
   })) };
 }
 
@@ -133,7 +139,7 @@ export async function pullTitles() {
 
 export async function pullElo(opIds: string[]) {
   const rows = await sql`select id, title, year, rating::float8 as rating, diary_count, elo_rating, elo_games, elo_win, elo_loss,
-    rewatch, rw_elo, rw_games, rw_win, rw_loss from movies`.values();
+    rewatch, rw_elo, rw_games, rw_win, rw_loss, coalesce(influences, 0) from movies ${influences}`.values();
   let applied: string[] = [];
   if (opIds.length) {
     const want = new Set(opIds);
@@ -142,7 +148,7 @@ export async function pullElo(opIds: string[]) {
   }
   return {
     ok: true,
-    cols: ["tmdbId", "title", "year", "rating", "plays", "elo", "games", "wins", "losses", "rewatch", "rwElo", "rwGames", "rwWins", "rwLosses"],
+    cols: ["tmdbId", "title", "year", "rating", "plays", "elo", "games", "wins", "losses", "rewatch", "rwElo", "rwGames", "rwWins", "rwLosses", "influences"],
     rows: rows.map((r: any[]) => [outId(r[0]), ...r.slice(1).map(blank)]),
     applied,
   };

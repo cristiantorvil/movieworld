@@ -10,6 +10,7 @@ import {
   flushPendingSync,
   syncDurable,
   META_FIELDS,
+  PULL_FIELDS,
   mergeSheetIntoMovies as sharedMergeSheetIntoMovies,
   computeWatchlistElo,
   defaultEloFor,
@@ -667,6 +668,8 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
   const maxDuelosCap = isWL ? MAX_DUELOS_FILTER_CAP_WL : MAX_DUELOS_FILTER_CAP;
   // Solo cortos (40 min o menos, mismo corte que el filtro del Ranking).
   const [duelShortsOnly, setDuelShortsOnly] = useState(false);
+  // Watchlist: solo pelis que aparecen en alguna influencia entre directores.
+  const [duelInfluenceOnly, setDuelInfluenceOnly] = useState(false);
   const [duelGoldMin, setDuelGoldMin] = useState(1);
   const [duelGoldMax, setDuelGoldMax] = useState(10);
   const [duelSilverMin, setDuelSilverMin] = useState(1);
@@ -718,6 +721,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
   // Corto = 40 min o menos (mismo corte que usa la Academia para "Short
   // Film" — el runtime de TMDB no siempre lo marca como género aparte).
   const [rankFilterShorts, setRankFilterShorts] = useState(false);
+  const [rankInfluenceOnly, setRankInfluenceOnly] = useState(false);
   // Rango de veces vista: desde rankPlaysMin hasta rankPlaysMax (0 = sin tope).
   const [rankPlaysMin, setRankPlaysMin] = useState(1);
   const [rankPlaysMax, setRankPlaysMax] = useState(0);
@@ -1422,6 +1426,9 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
             META_FIELDS.forEach(({ key, numeric }) => {
               movie[key] = (existing && existing[key]) || seedFallback[key] || (numeric ? null : "");
             });
+            PULL_FIELDS.forEach((key) => {
+              if (existing && existing[key] !== undefined) movie[key] = existing[key];
+            });
             return movie;
           });
 
@@ -1454,6 +1461,9 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
             };
             META_FIELDS.forEach(({ key, numeric }) => {
               movie[key] = sm[key] || (numeric ? null : "");
+            });
+            PULL_FIELDS.forEach((key) => {
+              if (sm[key] !== undefined) movie[key] = sm[key];
             });
             extras.push(movie);
           };
@@ -2032,6 +2042,8 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
   );
   const rankPlaysActive = !isWL && (rankPlaysMin > 1 || rankPlaysMax > 0);
 
+  const influenceCount = useMemo(() => modeMovies.filter((m) => m.influences > 0).length, [modeMovies]);
+
   const filteredRanking = useMemo(() => {
     // Solo las del modo actual: en Cine Elo el Ranking es "qué tan buena
     // es, comparada con las demás que ya viste"; en Watchlist, "cuál
@@ -2065,6 +2077,9 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
     if (rankFilterShorts) {
       list = list.filter((m) => m.runtime > 0 && m.runtime <= 40);
     }
+    if (isWL && rankInfluenceOnly) {
+      list = list.filter((m) => m.influences > 0);
+    }
     // En Watchlist no hay vistas: el filtro queda guardado pero no se aplica.
     if (rankPlaysActive) {
       list = list.filter((m) => {
@@ -2079,7 +2094,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
       list = list.slice().reverse();
     }
     return list;
-  }, [modeRanking, rankFilterDirector, rankFilterGenre, rankFilterDecade, rankYearMin, rankYearMax, rankFilterShorts, rankPlaysActive, rankPlaysMin, rankPlaysMax, rankReversed]);
+  }, [modeRanking, rankFilterDirector, rankFilterGenre, rankFilterDecade, rankYearMin, rankYearMax, rankFilterShorts, isWL, rankInfluenceOnly, rankPlaysActive, rankPlaysMin, rankPlaysMax, rankReversed]);
 
   const hasRankFilters =
     rankFilterDirector ||
@@ -2088,6 +2103,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
     rankYearMin != null ||
     rankYearMax != null ||
     rankFilterShorts ||
+    (isWL && rankInfluenceOnly) ||
     rankPlaysActive;
 
   const duelPool = useMemo(() => {
@@ -2154,6 +2170,9 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
     if (duelShortsOnly) {
       pool = pool.filter((m) => m.runtime > 0 && m.runtime <= 40);
     }
+    if (isWL && duelInfluenceOnly) {
+      pool = pool.filter((m) => m.influences > 0);
+    }
     if (!isWL && (duelGoldMin > 1 || duelGoldMax < 10)) {
       pool = pool.filter((m) => {
         const gold = Number(m.rating) * 2;
@@ -2187,6 +2206,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
     duelLanguage,
     maxDuelosFilter,
     duelShortsOnly,
+    duelInfluenceOnly,
     duelGenre,
     duelGoldMin,
     duelGoldMax,
@@ -2916,6 +2936,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
     duelLanguage ||
     maxDuelosFilter != null ||
     duelShortsOnly ||
+    (isWL && duelInfluenceOnly) ||
     duelRankMin > 1 ||
     (duelRankMax > 0 && duelRankMax < modeRanking.length) ||
     (duelYearMin != null && duelYearMin > decadeBounds[0]) ||
@@ -2960,6 +2981,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
       setDuelLanguage("");
       setMaxDuelosFilter(null);
       setDuelShortsOnly(false);
+      setDuelInfluenceOnly(false);
       setDuelRankMin(1);
       setDuelRankMax(0);
       setDuelYearMin(decadeBounds[0]);
@@ -3728,6 +3750,20 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                       />
                     </label>
 
+                    {isWL && (
+                      <label className="filter-label filter-checkbox">
+                        <input
+                          type="checkbox"
+                          checked={duelInfluenceOnly}
+                          onChange={(e) => {
+                            setDuelInfluenceOnly(e.target.checked);
+                            setPair(null);
+                          }}
+                        />
+                        Solo con influencias ({influenceCount})
+                      </label>
+                    )}
+
                     <label className="filter-label filter-checkbox">
                       <input
                         type="checkbox"
@@ -3750,6 +3786,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                           setDuelLanguage("");
                           setMaxDuelosFilter(null);
                           setDuelShortsOnly(false);
+                          setDuelInfluenceOnly(false);
                           setDuelRankRange(1, 0);
                           setDuelYearRange(decadeBounds[0], decadeBounds[1]);
                           setDuelYearExact("");
@@ -4138,6 +4175,17 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                       </label>
                     )}
 
+                    {isWL && (
+                      <label className="filter-label filter-checkbox">
+                        <input
+                          type="checkbox"
+                          checked={rankInfluenceOnly}
+                          onChange={(e) => setRankInfluenceOnly(e.target.checked)}
+                        />
+                        Solo con influencias ({influenceCount})
+                      </label>
+                    )}
+
                     <label className="filter-label filter-checkbox">
                       <input
                         type="checkbox"
@@ -4157,6 +4205,7 @@ function CineEloApp({ mode = "vistas", onModeChange }) {
                           setRankYearMin(null);
                           setRankYearMax(null);
                           setRankFilterShorts(false);
+                          setRankInfluenceOnly(false);
                           setRankPlaysMin(1);
                           setRankPlaysMax(0);
                         }}

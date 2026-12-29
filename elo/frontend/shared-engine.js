@@ -229,6 +229,9 @@ export const META_FIELDS = [
 // calidad (columnas rewatch/rw_* en la Sheet). Viajan con el mismo nombre en
 // el pull y en el catálogo local.
 export const REWATCH_FIELDS = ["rewatch", "rwElo", "rwGames", "rwWins", "rwLosses"];
+// Lo que se copia tal cual del pull (completo o liviano). `influences`: en
+// cuántas influencias entre directores aparece la peli, recibidas o dadas.
+export const PULL_FIELDS = [...REWATCH_FIELDS, "influences"];
 
 export function isRewatchMovie(m) {
   return !!(m && m.rewatch) && !isWatchlistMovie(m);
@@ -378,7 +381,7 @@ export function mergeSheetIntoMovies(localMovies, sheetMovies, opts) {
       merged.losses = existing.losses != null ? existing.losses : m.losses;
       merged.ties = existing.ties != null ? existing.ties : m.ties;
       // El pull liviano de un backend viejo no los trae: se queda lo local.
-      REWATCH_FIELDS.forEach((key) => {
+      PULL_FIELDS.forEach((key) => {
         if (existing[key] !== undefined) merged[key] = existing[key];
       });
       return merged;
@@ -406,7 +409,7 @@ export function mergeSheetIntoMovies(localMovies, sheetMovies, opts) {
     metaFields.forEach(({ key, numeric }) => {
       movie[key] = sm[key] || (numeric ? null : "");
     });
-    REWATCH_FIELDS.forEach((key) => {
+    PULL_FIELDS.forEach((key) => {
       if (sm[key] !== undefined) movie[key] = sm[key];
     });
     newOnes.push(movie);
