@@ -58,6 +58,11 @@ const got = d => relIn.get(low(d.name)) || [];
 const gave = d => relOut.get(low(d.name)) || [];
 const room = d => d.max - got(d).length - gave(d).length;
 const roomText = d => room(d) < 0 ? `${-room(d)} de más` : `${room(d)} libres`;
+// Cuántas dio y cuántas recibió; va primero y destacada la que ordena la lista.
+const counts = d => {
+  const n = {out: `influyó ${gave(d).length}`, in: `recibió ${got(d).length}`}, k = $("fSort").value === "out" ? "out" : "in";
+  return `<b>${n[k]}</b><br>${n[k === "out" ? "in" : "out"]}`;
+};
 const countries = d => d.country.split(",").map(c => c.trim()).filter(Boolean);
 
 // ── Explorador ──
@@ -106,7 +111,7 @@ function drawList() {
   $("count").textContent = f.length.toLocaleString("es-CL") + (f.length === 1 ? " director" : " directores");
   $("list").innerHTML = f.slice(0, limit).map(d => {
     const y = d.years, span = y.length ? y[0] === y.at(-1) ? y[0] : y[0] + "–" + y.at(-1) : "sin año";
-    return `<button class="row" data-id="${esc(d.id)}" aria-current="${cur?.id === d.id}"><strong>${esc(d.name)}</strong><span class="mut">${esc([span, d.country, has[d.id] ? "con consolidado" : d.nd ? "sin información" : "", room(d) < 0 && gave(d).length ? `influyó ${gave(d).length} veces` : "", waiting.has(+d.id) ? `${waiting.get(+d.id)} por revisar` : ""].filter(Boolean).join(" · "))}</span><span class="r">${got(d).length} recibidas<br><span class="mut">${roomText(d)}</span></span></button>`;
+    return `<button class="row" data-id="${esc(d.id)}" aria-current="${cur?.id === d.id}"><strong>${esc(d.name)}</strong><span class="mut">${esc([span, d.country, has[d.id] ? "con consolidado" : d.nd ? "sin información" : "", waiting.has(+d.id) ? `${waiting.get(+d.id)} por revisar` : ""].filter(Boolean).join(" · "))}</span><span class="r">${counts(d)}<br><span class="mut">${roomText(d)}</span></span></button>`;
   }).join("") + (f.length > limit ? `<button id="more" style="margin:10px 0">Ver más (${f.length - limit})</button>` : "") + (f.length ? "" : `<p class="mut" style="padding:16px 8px">Ningún director calza con estos filtros.</p>`);
 }
 function draw() {
@@ -734,7 +739,7 @@ function findDirs(text) {
 function drawHits() {
   const t = $("find").value.trim(), l = findDirs(t);
   $("hits").innerHTML = !t ? "" : !ready ? `<p class="mut" style="padding:12px">Cargando directores…</p>` : l.slice(0, 8).map(d =>
-    `<button class="row" data-id="${esc(d.id)}"><strong>${esc(d.name)}</strong><span class="mut">${esc([d.years[0] || "sin año", has[d.id] ? "con consolidado" : d.nd ? "sin información" : "", `${got(d).length} recibidas`].filter(Boolean).join(" · "))}</span></button>`).join("")
+    `<button class="row" data-id="${esc(d.id)}"><strong>${esc(d.name)}</strong><span class="mut">${esc([d.years[0] || "sin año", has[d.id] ? "con consolidado" : d.nd ? "sin información" : "", `recibió ${got(d).length}`, `influyó ${gave(d).length}`].filter(Boolean).join(" · "))}</span></button>`).join("")
     + (l.length > 8 ? `<p class="mut" style="padding:10px 12px">Hay ${l.length - 8} más. Escribe algo más para acotar.</p>` : l.length ? "" : `<p class="mut" style="padding:12px">No hay ningún director con ese nombre en tu lista.</p>`);
 }
 function pickHit(id) {
