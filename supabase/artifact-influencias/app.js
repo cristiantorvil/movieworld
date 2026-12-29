@@ -502,9 +502,9 @@ function merge(text, l) {
   }
   if (!fresh.length) return lines.join("\n");
   const add = fresh.sort((a, b) => b.n - a.n).map(b => b.text).join("\n\n");
-  // Los bloques nuevos van tras el último bloque, antes de una lista final de fuentes.
+  // Los bloques nuevos van tras el último bloque, antes de las notas o fuentes finales.
   let k = lines.findLastIndex(isHead), end = lines.length;
-  if (k >= 0) { const z = lines.findIndex((x, n) => n > k && /^\s*(sources?|fuentes?)\b[^—]*:?\s*$/i.test(x)); if (z > 0) end = z }
+  if (k >= 0) { const z = lines.findIndex((x, n) => n > k && /^\s*(-{3,}\s*$|={3}|(sources?|fuentes?|notes?|notas?)\b[^—]*:?\s*$)/i.test(x)); if (z > 0) end = z }
   return [lines.slice(0, end).join("\n").trimEnd(), add, lines.slice(end).join("\n")].filter(Boolean).join("\n\n");
 }
 async function append(d, l) {
@@ -557,16 +557,21 @@ ${listOf("types", types.map(t => `${t.type.replace(/^\d+-/, "")}: ${t.desc}`))}
 ${listOf("subject_filmography", filmsOf(d).map(m => `${m.title} (${m.year})`))}
 ${listOf("already_loaded", [...got(d), ...rels.filter(r => low(r.target_director) !== low(d.name) && filmsOf(d).some(m => String(m.id) === String(r.target_movie_id)))].map(r => `${r.source_director} | ${r.source_movie} | ${r.target_movie} | ${r.type.replace(/^\d+-/, "")}`))}
 ${listOf("already_proposed", cands.filter(c => c.owner === d.id && !c.done).map(c => `${c.source_director} | ${c.source_movie} | ${c.target_movie}`))}`;
-const FORMAT = web => `Answer with a JSON array only, empty if there is nothing, strongest evidence first:
+const FORMAT = web => `Answer with a JSON array only, empty if there is nothing, ${web ? "strongest evidence first" : "in the order of the notes' blocks"}:
 [{"target_director":"","target_movie":"","source_director":"","source_movie":"","type":"General influence","inferred":[],"flag":"","points":[{"text":"","source":"Outlet year"${web ? `,"url":"https://..."` : ""}}]}]
 - "source_*" is who influences; "target_*" is who receives the influence.
 - "inferred": "target_movie" and/or "source_movie" when you proposed that film and the source does not declare it.
 - "flag": the doubt the user must settle, in Spanish, or "".
 - "points": one per point as defined in the criteria, each a short quote or description in English.${web ? " The url must be the exact page you saw in your search results." : ""}
 - Co-directed films: if the influencing film has two directors, write both in "source_director" as "A & B"; the page keeps one. In "target_director" give only the director asked about.
+- Never give the director asked about as their own influence, and skip nods to their own earlier work.
 - Skip pairs already loaded or already proposed, also those loaded on a co-director of the same film.`;
 const extractPrompt = (d, text) => `Extract from the notes the film influences on ${d.name}, applying the criteria. Use only what the notes support, nothing you know from elsewhere, except the films you propose as inferred.
-Return at most ${BATCH} influences that are not already loaded or proposed, the best documented first: declared influences before posters, clips and passing mentions. Give each one 1 or 2 points, each under 25 words.
+Return at most ${BATCH} influences that are not already loaded or proposed, following the notes' blocks: each block is one influencing director, headed "N Director — Type", and N is how much evidence there is.
+- Go from the highest N to the lowest and return one influence per block, its best documented film, before a second one from any block. Skip a block only if all it supports is already loaded or proposed.
+- Never skip or postpone a block because its quotes do not name a film by ${d.name}: propose the most fitting one from the filmography and mark "target_movie" as inferred. The same goes for quotes tied to a film that is not in the filmography.
+- Within a block, prefer declared influences to posters, clips and passing mentions.
+Give each influence 1 or 2 points, each under 25 words.
 
 ${FORMAT(false)}
 
@@ -606,8 +611,8 @@ function depthLabel() {
 // Pista: palabras que escribe la persona. Se busca solo eso, sin límite de cupo ni de nivel.
 const cluePrompt = (d, text, clue) => `Search the web to check a lead about ${d.name}, film director, applying the criteria. The person using this page has reason to believe that what the lead names influenced or was referenced by ${d.name}'s films:
 ${listOf("lead", [clue.replace(/[<>]/g, " ")])}
-The lead is only search keywords: a film, a director, a scene, an outlet or a few words, maybe misspelled or in Spanish. Work out what it refers to and search for that link specifically: the lead together with the director's name, with each film of the filmography, with the co-directors, writers and animators or other collaborators, in English and in the director's language, and under the original title and the names of its characters. Try at least 8 different queries before giving up.
-Return only influences that match the lead, and only when a result you actually saw backs them; the lead itself is not a source. If only a critic or a third party makes the link, use Critical analysis. If the notes already mention the influencing director but not this film or this source, it is new: return it. If nothing backs the lead, return an empty array.
+The lead is only search keywords: a film, a director, a scene, an outlet or a few words, maybe misspelled or in Spanish. Work out what it refers to and search for that link specifically: the lead together with the director's name, with each film of the filmography, with the co-directors, writers and animators or other collaborators, in English and in the director's language, and under the original title and the names of its characters. If the lead is a film or series from the filmography, it is the work that received the influence: search for what inspired it, and return it as "target_movie"; where it is mentioned or referenced later does not matter. Try at least 8 different queries before giving up.
+Return only influences that match the lead (or, when the lead is the director's own work, influences on that work), and only when a result you actually saw backs them; the lead itself is not a source. If only a critic or a third party makes the link, use Critical analysis. If the notes already mention the influencing director but not this film or this source, it is new: return it. If nothing backs the lead, return an empty array.
 
 ${FORMAT(true)}
 
