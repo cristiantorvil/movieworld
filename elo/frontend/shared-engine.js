@@ -361,6 +361,8 @@ export function mergeSheetIntoMovies(localMovies, sheetMovies, opts) {
       metaFields.forEach(({ key }) => {
         merged[key] = existing[key] || m[key];
       });
+      // Sin director en la base (recitales, noticieros): se borra también el local.
+      if (existing.director !== undefined) merged.director = existing.director || "";
       // title/year: la Sheet es la fuente de verdad ahora que el match es
       // por tmdbId — una limpieza de título hecha del lado del backend
       // (ej. sacar el "(AÑO)" pegado al nombre) tiene que llegar acá.
