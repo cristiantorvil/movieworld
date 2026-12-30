@@ -1,6 +1,6 @@
 // Backend de MovieWorld: reemplaza al Apps Script de la Sheet con las mismas acciones y el mismo JSON.
 // No usa JWT de Supabase: exige la clave de la app en el encabezado x-app-token (ver autorizado),
-// salvo grafoPublico y completarInfluencia (la llama la base con su propia clave).
+// salvo grafoPublico, y completarInfluencia y tmdbInterno (las llama la base con su propia clave).
 // deno-lint-ignore-file no-explicit-any
 import { sql, str } from "./db.ts";
 import * as movies from "./movies.ts";
@@ -88,9 +88,11 @@ Deno.serve(async (req) => {
     if (req.method === "GET" && p.action === "grafoPublico") {
       return new Response(await publicGraph(), { headers: { ...HEADERS, "Cache-Control": "public, max-age=60" } });
     }
-    if (req.method === "POST" && p.action === "completarInfluencia") {
+    if (req.method === "POST" && (p.action === "completarInfluencia" || p.action === "tmdbInterno")) {
       const [ok] = await sql`select 1 from app.interno where clave = ${str(req.headers.get("x-interno"))}`;
-      return ok ? json(await completar((await req.json()).relation)) : json({ ok: false, error: "unauthorized" });
+      if (!ok) return json({ ok: false, error: "unauthorized" });
+      const d = await req.json();
+      return json(p.action === "tmdbInterno" ? { ok: true, results: await tmdb.byIds(d.ids || []) } : await completar(d.relation));
     }
     if (!(await autorizado(decodeURIComponent(str(req.headers.get("x-app-token")))))) {
       return json({ ok: false, error: "unauthorized", msg: "Clave de acceso inválida o ausente." });

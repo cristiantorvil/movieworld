@@ -52,7 +52,7 @@ main{display:grid;grid-template-columns:minmax(0,370px) minmax(0,1fr);gap:24px;a
 .row strong{font-size:16px}
 .row[aria-current=true]{background:var(--card);box-shadow:inset 0 0 0 1px var(--gold)}
 .row .mut{grid-column:1}
-.row .r{grid-row:1/3;grid-column:2;text-align:right;font-size:14px;align-self:center}
+.row .r{grid-row:1/4;grid-column:2;text-align:right;font-size:14px;align-self:center}
 .panel{background:var(--card);border-radius:12px;padding:18px;margin-bottom:16px}
 .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .msg{font-size:15px;margin-top:10px;min-height:22px}
@@ -87,11 +87,11 @@ a{color:var(--gold)}
   <p class="mut key">Directores según el año de su película más antigua. En <b>dorado</b>, los que ya tienen influencias recibidas. <span id="keyT"></span></p>
   <button id="decs" hidden style="margin-bottom:12px">Volver a las décadas</button>
   <div class="filters">
+    <label>Ordenar por<select id="fSort"><option value="room">Más cupos libres</option><option value="over">Más pasados del máximo</option><option value="year">Primera película</option><option value="in">Más influencias recibidas</option><option value="out">Más influyentes</option><option value="name">Nombre</option></select></label>
     <div><label for="fYear">Año de su primera película</label><div class="pair" style="margin-top:3px"><button id="yPrev" aria-label="Año anterior">‹</button><input id="fYear" type="number" inputmode="numeric" placeholder="Todos"><button id="yNext" aria-label="Año siguiente">›</button></div></div>
     <label>País<select id="fCountry"><option value="">Todos</option></select></label>
     <label>Influencias<select id="fState"><option value="">Todos</option><option value="none">Sin ninguna recibida</option><option value="ready">Con consolidado y sin cargar</option><option value="room">Con cupos libres</option><option value="full">Sin cupos libres</option><option value="over">Sobre el máximo</option></select></label>
     <label>Movimiento<input id="fText" type="search" placeholder="New Wave" autocomplete="off"></label>
-    <label>Ordenar por<select id="fSort"><option value="room">Más cupos libres</option><option value="over">Más pasados del máximo</option><option value="year">Primera película</option><option value="in">Más influencias recibidas</option><option value="out">Más influyentes</option><option value="name">Nombre</option></select></label>
   </div>
 </header>
 <main>

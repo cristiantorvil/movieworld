@@ -55,6 +55,19 @@ export async function details(id: string) {
   };
 }
 
+// Ficha de cada id del catálogo (las series son "tv…"). Solo lee: la usa la base para comparar sus datos.
+export const byIds = (ids: unknown[]) => pooled(ids.slice(0, 40).map(String), 10, async (id) => {
+  try {
+    if (id.startsWith("tv")) {
+      const [s] = await shows([id.slice(2)]);
+      return "fields" in s ? s.fields : { id, error: s.error };
+    }
+    return { id, ...(await details(id)) };
+  } catch (e) {
+    return { id, error: String((e as Error).message || e) };
+  }
+});
+
 export async function posters(id: string) {
   // Sin filtro de idioma: se ofrecen los afiches en todos los idiomas.
   const json = await get(`/movie/${encodeURIComponent(id)}/images`, { language: "" });
