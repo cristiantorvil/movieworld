@@ -6,7 +6,7 @@ const plain = s => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, 
 const low = s => String(s ?? "").trim().toLowerCase();
 const FILTERS = ["fYear", "fCountry", "fState", "fText", "fSort"];
 const PAGE = 60;
-const HIERARCHY = ["Narrative influence", "Technical influence", "General influence", "Formative director", "Specific reference", "Favorite movie", "Conscious rejection", "Critical analysis"];
+const HIERARCHY = ["Narrative influence", "Technical influence", "General influence", "Specific reference", "Formative director", "Favorite movie", "Conscious rejection", "Critical analysis"];
 
 let mcp = null, sample = null, guides = {};
 let base = [], movies = [], types = [], has = {};
@@ -223,7 +223,7 @@ function toast(text, undo) {
 // ── Revisión de candidatas ──
 function normType(v) {
   const s = low(v); if (!s) return "";
-  // Manda el nombre: la numeración cambió, y "4-Specific reference" no es el tipo 4 de hoy.
+  // Manda el nombre: la numeración cambió, y "5-Specific reference" no es el tipo 5 de hoy.
   const name = s.replace(/^\d+\s*[-.]?\s*/, "");
   return types.find(t => { const [n, ...l] = low(t.type).split("-"); return name ? l.join("-") === name : n === s.match(/^\d+/)?.[0] })?.type || "";
 }

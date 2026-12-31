@@ -49,8 +49,8 @@ const TYPE_STYLES = {
   "2-Technical influence": {"color": "rgba(25,158,112,0.85)", "dashes": [26, 12], "width": 15},
   "3-Direct adaptation": {"color": "rgba(201,133,0,0.85)", "dashes": [40, 16], "width": 15},
   "3-General influence": {"color": "rgba(6,182,212,0.85)", "dashes": [8, 8], "width": 15},
-  "4-Formative director": {"color": "rgba(144,133,233,0.85)", "dashes": [6, 14], "width": 15},
-  "5-Specific reference": {"color": "rgba(0,131,0,0.85)", "dashes": false, "width": 15},
+  "5-Formative director": {"color": "rgba(144,133,233,0.85)", "dashes": [6, 14], "width": 15},
+  "4-Specific reference": {"color": "rgba(0,131,0,0.85)", "dashes": false, "width": 15},
   "6-Favorite movie": {"color": "rgba(230,103,103,0.85)", "dashes": [12, 10], "width": 15},
   "7-Conscious rejection": {"color": "rgba(213,81,129,0.85)", "dashes": [16, 8, 4, 8], "width": 15},
   "8-Critical analysis": {"color": "rgba(217,89,38,0.85)", "dashes": [5, 14], "width": 15}
