@@ -6,7 +6,10 @@ const plain = s => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, 
 const low = s => String(s ?? "").trim().toLowerCase();
 const FILTERS = ["fYear", "fCountry", "fState", "fText", "fSort"];
 const PAGE = 60;
-const HIERARCHY = ["Narrative influence", "Technical influence", "General influence", "Specific reference", "Formative director", "Favorite movie", "Conscious rejection", "Critical analysis"];
+const HIERARCHY = ["Narrative influence", "Technical influence", "General influence", "Specific reference", "Formative director", "Favorite movie", "Conscious rejection", "Critical analysis"]; // las dos últimas ya no son tipos, pero siguen en encabezados antiguos
+// Quién dice que hay influencia (columna support).
+const SUPPORT = {declared: "🟢 Declarada", inferred: "🟡 Pareja elegida", critical: "🔴 Crítica"};
+const badge = r => [SUPPORT[r.support], r.rejected && "↩️ Se alejó a propósito"].filter(Boolean).join(" · ");
 
 let mcp = null, sample = null, guides = {};
 let base = [], movies = [], types = [], has = {};
@@ -35,7 +38,7 @@ const DIRS = `select d.id, d.name, coalesce(d.country, '') as country, coalesce(
   where d.listed`;
 const RELS = `select r.id, t.name as target_director, coalesce(r.target_movie, '') as target_movie, coalesce(r.target_movie_id, '') as target_movie_id,
   s.name as source_director, coalesce(r.source_movie, '') as source_movie, coalesce(r.source_movie_id, '') as source_movie_id,
-  coalesce(y.name, '') as type, r.origin, coalesce(r.evidence, '') as evidence, coalesce(r.url, '') as url
+  coalesce(y.name, '') as type, r.support, r.rejected, r.origin, coalesce(r.evidence, '') as evidence, coalesce(r.url, '') as url
   from relations r join directors t on t.id = r.target_director_id join directors s on s.id = r.source_director_id
   left join relation_types y on y.id = r.type_id`;
 // "n/a" en el consolidado: se buscó y no hay información (columna detail_unavailable).
@@ -126,7 +129,7 @@ function draw() {
 // ── Director abierto ──
 function relRow(r, other) {
   if (ed && ed.edit === r.id) return `<div class="rel edit" data-ed>${edHtml()}</div>`;
-  return `<div class="rel"><div><button class="link" data-open="${esc(other)}">${esc(other)}</button><p>${esc(r.source_movie || "sin película")} → ${esc(r.target_movie || "sin película")}</p><p class="type">${esc(r.type || "sin tipo")}</p>${r.evidence ? `<p class="mut">${esc(r.evidence)}</p>` : ""}${link(r.url)}</div><div class="two"><button data-edit="${esc(r.id)}">Editar</button><button data-del="${esc(r.id)}">Borrar</button></div></div>`;
+  return `<div class="rel"><div><button class="link" data-open="${esc(other)}">${esc(other)}</button><p>${esc(r.source_movie || "sin película")} → ${esc(r.target_movie || "sin película")}</p><p class="type">${esc(r.type || "sin tipo")}</p><p>${badge(r)}</p>${r.evidence ? `<p class="mut">${esc(r.evidence)}</p>` : ""}${link(r.url)}</div><div class="two"><button data-edit="${esc(r.id)}">Editar</button><button data-del="${esc(r.id)}">Borrar</button></div></div>`;
 }
 const link = u => /^https:\/\//.test(u || "") ? `<p><a href="${esc(u)}" target="_blank" rel="noopener">${esc(u.slice(8).split("/")[0])}</a></p>` : "";
 function drawRels() {
@@ -206,7 +209,7 @@ async function remove(id) {
   } catch (e) { say("No se pudo borrar: " + why(e) + ".", "err") }
 }
 async function restore(o) {
-  const f = ["target_director_id", "target_movie_id", "target_movie", "source_director_id", "source_movie_id", "source_movie", "type_id", "evidence", "url", "origin", "created_at"];
+  const f = ["target_director_id", "target_movie_id", "target_movie", "source_director_id", "source_movie_id", "source_movie", "type_id", "support", "rejected", "evidence", "url", "origin", "created_at"];
   try {
     await q(`insert into relations (${f}) values (${f.map(k => lit(o[k]))}) on conflict do nothing returning id`);
     await loadRels(); draw();
@@ -292,13 +295,15 @@ function addCands(items, origin, d) {
     c.target_director = pickOne(c.target_director || d.name, d);
     const one = pickOne(c.source_director); if (one !== c.source_director) { c.credit = c.source_director; c.source_director = one } c.type = normType(i.type);
     c.inferred = ["source_movie", "target_movie"].filter(f => c[f] && Array.isArray(i.inferred) && i.inferred.includes(f));
+    c.support = SUPPORT[i.support] ? i.support : "declared"; if (c.inferred.length && c.support === "declared") c.support = "inferred";
+    c.rejected = i.rejected === true;
     cands.push(c); check(c);
   }
   drawCands(); drawList();
 }
 // ── Editar una influencia ya guardada ──
 let ed = null;
-const ED = ["source_director", "target_director", "source_movie", "target_movie", "source_movie_id", "target_movie_id", "type", "evidence", "url"];
+const ED = ["source_director", "target_director", "source_movie", "target_movie", "source_movie_id", "target_movie_id", "type", "support", "rejected", "evidence", "url"];
 function startEdit(id) {
   const r = rels.find(r => r.id === id);
   if (!r) return;
@@ -315,7 +320,7 @@ function checkEd() {
   if (m && ![ed.source_movie, ed.target_movie].some(x => x && m[1].includes(x.replace(/\s+\(\d{4}\)$/, "")))) ed.w.push(`El resumen todavía dice "${m[0]}". Bórralo si ya no corresponde.`);
 }
 const pickHtml = (c, r, f) => r.state === "many" ? `<label>¿Cuál "${esc(c[f])}"?<select data-pick="${f}"><option value="">Elegir</option>${r.list.map(m => `<option value="${esc(m.id)}">${esc(`${m.title} (${m.year}), ${m.director}`)}</option>`).join("")}</select></label>` : "";
-const formHtml = c => `<div class="g">${FIELDS.map(([f, l, d]) => `<label>${l}<input id="c${c.n}-${f}" data-f="${f}" list="${d}" value="${esc(c[f])}" autocomplete="off"></label>`).join("")}<label>Tipo<select id="c${c.n}-type" data-f="type"><option value="">Elegir tipo</option>${types.map(t => `<option ${t.type === c.type ? "selected" : ""}>${esc(t.type)}</option>`).join("")}</select></label></div>`;
+const formHtml = c => `<div class="g">${FIELDS.map(([f, l, d]) => `<label>${l}<input id="c${c.n}-${f}" data-f="${f}" list="${d}" value="${esc(c[f])}" autocomplete="off"></label>`).join("")}<label>Tipo<select id="c${c.n}-type" data-f="type"><option value="">Elegir tipo</option>${types.map(t => `<option ${t.type === c.type ? "selected" : ""}>${esc(t.type)}</option>`).join("")}</select></label><label>Respaldo<select id="c${c.n}-support" data-f="support">${Object.entries(SUPPORT).map(([k, l]) => `<option value="${k}" ${k === c.support ? "selected" : ""}>${l}</option>`).join("")}</select></label><label>Sentido<select id="c${c.n}-rejected" data-f="rejected"><option value="false">La siguió</option><option value="true" ${String(c.rejected) === "true" ? "selected" : ""}>Se alejó a propósito</option></select></label></div>`;
 const addHtml = c => c.add.map(n => `<button data-add="${esc(n)}">Sumar a ${esc(n)} a tus directores</button>`).join(" ");
 // Los avisos se redibujan solos: así no se pierde el toque en "Guardar cambios" justo después de escribir.
 function edNotes() {
@@ -330,7 +335,7 @@ function edHtml() {
 <div class="acts"><button class="main" data-edsave ${ed.busy ? "disabled" : ""}>${ed.busy ? "Guardando…" : "Guardar cambios"}</button><button data-edcancel ${ed.busy ? "disabled" : ""}>Cancelar</button></div></div>`;
 }
 const redrawEd = () => { const el = document.querySelector("[data-ed] [data-notes]"); if (el && ed) el.innerHTML = edNotes() };
-const REL = ["target_director_id", "target_movie_id", "target_movie", "source_director_id", "source_movie_id", "source_movie", "type_id", "evidence", "url"];
+const REL = ["target_director_id", "target_movie_id", "target_movie", "source_director_id", "source_movie_id", "source_movie", "type_id", "support", "rejected", "evidence", "url"];
 async function saveEd() {
   const c = ed;
   if (!c || c.busy) return;
@@ -342,8 +347,8 @@ async function saveEd() {
     const [old] = await q(`select r.*, coalesce(t.name, '') as type from relations r left join relation_types t on t.id = r.type_id where r.id = ${+c.edit}`), was = c.old;
     if (!old) throw {msg: "Esa influencia ya no existe. Cancela y recarga la página."};
     // Si cambió en otra pestaña o dispositivo, no se pisa.
-    if (["source_movie", "target_movie", "source_movie_id", "target_movie_id", "type", "evidence", "url"].some(f => String(old[f] ?? "") !== String(was[f] ?? ""))) throw {msg: "Esta influencia cambió desde que abriste la página. Recarga antes de editarla."};
-    const now = [+byName.get(low(c.target_director)).id, c.t.id, titleOf(c.t, c.target_movie.trim()), +byName.get(low(c.source_director)).id, c.s.id, titleOf(c.s, c.source_movie.trim()), parseInt(normType(c.type)), c.evidence.trim(), c.url.trim()];
+    if (["source_movie", "target_movie", "source_movie_id", "target_movie_id", "type", "support", "rejected", "evidence", "url"].some(f => String(old[f] ?? "") !== String(was[f] ?? ""))) throw {msg: "Esta influencia cambió desde que abriste la página. Recarga antes de editarla."};
+    const now = [+byName.get(low(c.target_director)).id, c.t.id, titleOf(c.t, c.target_movie.trim()), +byName.get(low(c.source_director)).id, c.s.id, titleOf(c.s, c.source_movie.trim()), parseInt(normType(c.type)), c.support, String(c.rejected) === "true", c.evidence.trim(), c.url.trim()];
     const put = v => q(`update relations set ${REL.map((f, k) => `${f} = ${lit(v[k])}`).join(", ")} where id = ${+c.edit} returning id`);
     if (!(await put(now)).length) throw {msg: "Esa influencia ya no existe. Cancela y recarga la página."};
     if (ed === c) ed = null;
@@ -359,7 +364,7 @@ const FIELDS = [["source_director", "Influye", "dirs"], ["target_director", "Rec
 function candHtml(c) {
   const who = `${esc(c.source_director || "¿Quién?")} → ${esc(c.target_director || "¿A quién?")}`;
   const quote = `${c.evidence ? `<p class="quote">${esc(c.evidence)}</p>` : ""}${link(c.url)}`;
-  if (c.done) return `<div class="h"><strong>${who}</strong><button data-undo ${c.busy ? "disabled" : ""}>Deshacer</button></div><p>${esc(c.source_movie || "sin película")} → ${esc(c.target_movie || "sin película")}</p><p class="type">${esc(c.type)}</p>${quote}<p class="ok">Influencia guardada.</p>${c.msg ? `<p class="err">${esc(c.msg)}</p>` : ""}`;
+  if (c.done) return `<div class="h"><strong>${who}</strong><button data-undo ${c.busy ? "disabled" : ""}>Deshacer</button></div><p>${esc(c.source_movie || "sin película")} → ${esc(c.target_movie || "sin película")}</p><p class="type">${esc(c.type)}</p><p>${badge({...c, rejected: String(c.rejected) === "true"})}</p>${quote}<p class="ok">Influencia guardada.</p>${c.msg ? `<p class="err">${esc(c.msg)}</p>` : ""}`;
   return `<div class="h"><strong>${who}</strong><button data-rm>Quitar</button></div>
 ${quote}
 ${formHtml(c)}
@@ -438,8 +443,8 @@ async function saveCand(c) {
   if (c.busy || c.done || c.e.length) return redrawCand(c);
   c.busy = true; c.msg = ""; redrawCand(c);
   try {
-    const row = [+byName.get(low(c.target_director)).id, lit(c.t.id), lit(titleOf(c.t, c.target_movie)), +byName.get(low(c.source_director)).id, lit(c.s.id), lit(titleOf(c.s, c.source_movie)), parseInt(normType(c.type)) || "null", lit([c.evidence, c.inferred.length && `[inferred: ${c.inferred.map(f => c[f]).join(", ")}]`].filter(Boolean).join("\n")), lit(c.url), lit(c.origin)];
-    const [n] = await q(`insert into relations (target_director_id, target_movie_id, target_movie, source_director_id, source_movie_id, source_movie, type_id, evidence, url, origin) values (${row}) on conflict do nothing returning id`);
+    const row = [+byName.get(low(c.target_director)).id, lit(c.t.id), lit(titleOf(c.t, c.target_movie)), +byName.get(low(c.source_director)).id, lit(c.s.id), lit(titleOf(c.s, c.source_movie)), parseInt(normType(c.type)) || "null", lit(c.support), String(c.rejected) === "true", lit([c.evidence, c.inferred.length && `[inferred: ${c.inferred.map(f => c[f]).join(", ")}]`].filter(Boolean).join("\n")), lit(c.url), lit(c.origin)];
+    const [n] = await q(`insert into relations (target_director_id, target_movie_id, target_movie, source_director_id, source_movie_id, source_movie, type_id, support, rejected, evidence, url, origin) values (${row}) on conflict do nothing returning id`);
     if (n) c.done = +n.id;
     await loadRels().catch(() => {});
     if (!n) c.msg = "Esa influencia ya estaba cargada.";
@@ -563,9 +568,10 @@ ${listOf("subject_filmography", filmsOf(d).map(m => `${m.title} (${m.year})`))}
 ${listOf("already_loaded", [...got(d), ...rels.filter(r => low(r.target_director) !== low(d.name) && filmsOf(d).some(m => String(m.id) === String(r.target_movie_id)))].map(r => `${r.source_director} | ${r.source_movie} | ${r.target_movie} | ${r.type.replace(/^\d+-/, "")}`))}
 ${listOf("already_proposed", cands.filter(c => c.owner === d.id && !c.done).map(c => `${c.source_director} | ${c.source_movie} | ${c.target_movie}`))}`;
 const FORMAT = web => `Answer with a JSON array only, empty if there is nothing, ${web ? "strongest evidence first" : "in the order of the notes' blocks"}:
-[{"target_director":"","target_movie":"","source_director":"","source_movie":"","type":"General influence","inferred":[],"flag":"","points":[{"text":"","source":"Outlet year"${web ? `,"url":"https://..."` : ""}}]}]
+[{"target_director":"","target_movie":"","source_director":"","source_movie":"","type":"General influence","support":"declared","rejected":false,"inferred":[],"flag":"","points":[{"text":"","source":"Outlet year"${web ? `,"url":"https://..."` : ""}}]}]
 - "source_*" is who influences; "target_*" is who receives the influence.
 - "inferred": "target_movie" and/or "source_movie" when you proposed that film and the source does not declare it.
+- "support": "declared", "inferred" or "critical", as defined in the criteria. Use "inferred" whenever "inferred" is not empty, unless only a critic says it.
 - "flag": the doubt the user must settle, in Spanish, or "".
 - "points": one per point as defined in the criteria, each a short quote or description in English.${web ? " The url must be the exact page you saw in your search results." : ""}
 - Co-directed films: if the influencing film has two directors, write both in "source_director" as "A & B"; the page keeps one. In "target_director" give only the director asked about.
@@ -789,7 +795,7 @@ async function start(old) {
   if (old?.f?.length === FILTERS.length) FILTERS.forEach((f, i) => $(f).value = old.f[i]);
   dirList(); draw();
   if (!old?.cands) try { old = {...old, ...JSON.parse(localStorage.getItem("cands") || "{}")} } catch {}
-  if (old?.cands?.length) { cands = old.cands.map(c => ({inferred: [], flag: "", points: pointsOf(c), ...c})); seq = old.seq; for (const c of cands) c.owner ??= byName.get(low(c.target_director))?.id; for (const c of cands) if (c.done && !rels.some(r => +r.id === c.done)) c.done = 0; cands.forEach(c => { c.busy = false; check(c) }); drawCands(); drawList() }
+  if (old?.cands?.length) { cands = old.cands.map(c => ({inferred: [], flag: "", points: pointsOf(c), support: c.inferred?.length ? "inferred" : "declared", rejected: false, ...c})); seq = old.seq; for (const c of cands) c.owner ??= byName.get(low(c.target_director))?.id; for (const c of cands) if (c.done && !rels.some(r => +r.id === c.done)) c.done = 0; cands.forEach(c => { c.busy = false; check(c) }); drawCands(); drawList() }
   if (old?.cur && dirs.has(old.cur)) open(dirs.get(old.cur), false);
 }
 const hot = window.claude?.hot;
