@@ -24,7 +24,7 @@ Todo vive en **Supabase** (Postgres), proyecto `movieworld`. Las migraciones est
 
 - `movies`: catálogo. `id` es el de TMDB como texto; las series usan `tv<id>` y las agregadas a mano, `local-<uuid>`.
 - `directors`: una ficha por director. `detail` es el consolidado; `detail_unavailable` marca que se buscó y no hay información; `listed = false` son fichas automáticas de directores que solo aparecen en una película.
-- `movie_directors`, `relations`, `relation_types`: quién dirigió qué, influencias y sus tipos.
+- `movie_directors`, `relations`, `relation_types`: quién dirigió qué, influencias y sus tipos. En `relations`, el tipo dice qué pasó de una película a otra (6) y `support` quién lo dice: `declared` (el director o su equipo, nombrando ambas películas), `inferred` (la pareja la elegimos nosotros) o `critical` (solo alguien de afuera). `rejected` marca las que se evitaron a propósito.
 - `elo_snapshots` y `elo_snapshot_entries`: historial del ranking.
 - Vistas `director_stats` y `movie_stats`: lo que antes eran fórmulas de la Sheet (cupos, apariciones, influencias recibidas y dadas).
 

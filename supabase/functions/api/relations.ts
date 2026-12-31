@@ -4,7 +4,7 @@ import { sql, str, write } from "./db.ts";
 import { directorId, dropUnused } from "./movies.ts";
 
 const RELATIONS = `select r.id::int as row, t.name as target_director, coalesce(r.target_movie, '') as target_movie,
-  s.name as source_director, coalesce(r.source_movie, '') as source_movie, coalesce(y.name, '') as type,
+  s.name as source_director, coalesce(r.source_movie, '') as source_movie, coalesce(y.name, '') as type, r.support, r.rejected,
   coalesce(r.target_movie_id, '') as target_movie_id, coalesce(r.source_movie_id, '') as source_movie_id
   from relations r join directors t on t.id = r.target_director_id join directors s on s.id = r.source_director_id
   left join relation_types y on y.id = r.type_id`;
@@ -78,6 +78,9 @@ function resolveMovie(movies: any[], rawName: unknown, director: string, explici
   return { state: cands.length > 1 ? "ambiguo" : "ok", id: cands[0].id, candidates: cands };
 }
 
+// Quién lo dice. Si no viene, la base lo deduce (trigger respaldo_por_defecto).
+const support = (v: unknown) => ["declared", "inferred", "critical"].includes(str(v)) ? str(v) : null;
+
 const key = (o: any, tId: string, sId: string) => [
   str(o.target_director).toLowerCase(), tId ? "id:" + tId : str(o.target_movie).toLowerCase(),
   str(o.source_director).toLowerCase(), sId ? "id:" + sId : str(o.source_movie).toLowerCase(),
@@ -131,9 +134,9 @@ export const add = (items: any[]) => write(async (tx) => {
     if (r.errors.length) { results.push({ i: r.i, ok: false, error: r.errors.join("; ") }); continue; }
     const target = await directorId(tx, r.targetDirector.name), source = await directorId(tx, r.sourceDirector.name);
     const [saved] = await tx`insert into relations
-      (target_director_id, target_movie_id, target_movie, source_director_id, source_movie_id, source_movie, type_id, evidence, url, origin)
+      (target_director_id, target_movie_id, target_movie, source_director_id, source_movie_id, source_movie, type_id, support, rejected, evidence, url, origin)
       values (${target}, ${r.target.id || null}, ${str(it.target_movie) || null}, ${source}, ${r.source.id || null},
-        ${str(it.source_movie) || null}, ${r.typeId}, ${str(it.evidence) || null}, ${str(it.url) || null}, 'web')
+        ${str(it.source_movie) || null}, ${r.typeId}, ${support(it.support)}, ${it.rejected === true}, ${str(it.evidence) || null}, ${str(it.url) || null}, 'web')
       on conflict do nothing returning id::int as id`;
     if (!saved) { results.push({ i: r.i, ok: false, error: "repetida en este lote" }); continue; }
     added++;
@@ -143,11 +146,11 @@ export const add = (items: any[]) => write(async (tx) => {
 });
 
 // Edita una influencia guardada. "was" es como la vio la página: si cambió entremedio, no se pisa.
-const SEEN = ["target_director", "source_director", "target_movie", "source_movie", "type", "evidence", "url"];
+const SEEN = ["target_director", "source_director", "target_movie", "source_movie", "type", "support", "rejected", "evidence", "url"];
 export const update = (it: any) => write(async (tx) => {
   const [cur] = await tx.unsafe(`${DETAILED} where r.id = $1`, [Number(it?.row) || 0]);
   if (!cur) return { ok: false, error: "esa influencia ya no existe" };
-  if (SEEN.some((k) => str(cur[k]) !== str(it.was?.[k]))) return { ok: false, error: "la influencia cambió desde que abriste la página: recárgala" };
+  if (SEEN.some((k) => it.was?.[k] !== undefined && str(cur[k]) !== str(it.was?.[k]))) return { ok: false, error: "la influencia cambió desde que abriste la página: recárgala" };
   const [r] = await review(tx, [it]);
   const errors = [...r.errors];
   if (!r.type && !errors.length) errors.push("falta el tipo");
@@ -165,7 +168,8 @@ export const update = (it: any) => write(async (tx) => {
   }
   await tx`update relations set target_director_id = ${await directorId(tx, r.targetDirector.name)}, target_movie_id = ${r.target.id || null},
     target_movie = ${title("target")}, source_director_id = ${await directorId(tx, r.sourceDirector.name)}, source_movie_id = ${r.source.id || null},
-    source_movie = ${title("source")}, type_id = ${r.typeId}, evidence = ${str(it.evidence) || null}, url = ${str(it.url) || null}
+    source_movie = ${title("source")}, type_id = ${r.typeId}, support = ${support(it.support) || cur.support},
+    rejected = ${it.rejected === undefined ? cur.rejected : it.rejected === true}, evidence = ${str(it.evidence) || null}, url = ${str(it.url) || null}
     where id = ${cur.row}`;
   return { ok: true, row: cur.row, warnings: r.warnings };
 });
