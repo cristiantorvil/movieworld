@@ -52,7 +52,7 @@ export async function directorRelations(director: string) {
 function normType(types: any[], raw: unknown): string | null {
   const low = str(raw).toLowerCase();
   if (!low) return "";
-  // Manda el nombre: la numeración cambió, y "4-Specific reference" no es el tipo 4 de hoy.
+  // Manda el nombre: la numeración cambió, y "5-Specific reference" no es el tipo 5 de hoy.
   const name = low.replace(/^\d+\s*[-.]?\s*/, "");
   const hit = types.find((t) => name ? t.name.toLowerCase().replace(/^\d+-/, "") === name : t.name.split("-")[0] === low.match(/^\d+/)?.[0]);
   return hit ? hit.name : null;

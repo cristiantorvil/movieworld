@@ -310,7 +310,7 @@
           Una influencia por línea: <code>target_director | target_movie | source_director | source_movie | tipo</code>.
           Si una línea trae 4 campos, se asume que <em>target_director</em> es el director abierto.
           El tipo puede ser el nombre (<code>General influence</code>) o el número (<code>3</code>). Si un título se repite, agrega el año: <code>Suspiria (1977)</code>.
-          Se pueden dejar vacías las películas (ej. <code>4-Formative director</code>).
+          Se pueden dejar vacías las películas (ej. <code>5-Formative director</code>).
         </p>
       </div>
 
@@ -393,7 +393,7 @@ import {
   function normType(raw) {
     var s = String(raw == null ? "" : raw).trim().toLowerCase();
     if (!s) return "";
-    // Manda el nombre: la numeración cambió, y "4-Specific reference" no es el tipo 4 de hoy.
+    // Manda el nombre: la numeración cambió, y "5-Specific reference" no es el tipo 5 de hoy.
     var name = s.replace(/^\d+\s*[-.]?\s*/, "");
     for (var i = 0; i < meta.types.length; i++) {
       var t = meta.types[i].type, p = t.toLowerCase().split("-");
